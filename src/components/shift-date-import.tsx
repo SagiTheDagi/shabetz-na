@@ -76,7 +76,13 @@ export function ShiftDateImport() {
     for (const g of sheetGroups) {
       const shiftTypeId = sheetMappings[g.sheetName] ?? shiftTypes[0]?.shift_type_id ?? "";
       for (const raw of g.dates) {
-        all.push(makeParsedDate(raw.date, shiftTypeId));
+        all.push(
+          makeParsedDate(
+            raw.date,
+            shiftTypeId,
+            raw.dayLabel ? { label: raw.dayLabel, isWeekend: raw.isWeekend } : null
+          )
+        );
       }
     }
     all.sort((a, b) => a.date.localeCompare(b.date));

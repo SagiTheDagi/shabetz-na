@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWorkersXlsx, parseCsvWorkers, excelDateToIso, normalizePhone, autoMapRanks } from "../worker-file-parser";
 import * as XLSX from "xlsx";
-import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates } from "../shift-date-file-parser";
+import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates, classifyDayLabel } from "../shift-date-file-parser";
 import { parseFormBuffer, autoMatchWorker, type WorkerOption } from "../form-response-parser";
 
 const fx = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -176,6 +176,90 @@ describe("shift-date parsers", () => {
   test("parseCsvFile empty", () => assert.deepEqual(parseCsvFile("", "A"), []));
   test("parseSheetDates: empty rows & junk skipped", () => {
     assert.deepEqual(parseSheetDates([["תאריך"], [null], [""], ["junk"]]), []);
+  });
+  test("classifyDayLabel: weekdays (incl. Thursday) not weekend, anything else is", () => {
+    assert.equal(classifyDayLabel("חמישי")?.isWeekend, false);
+    assert.equal(classifyDayLabel(" ראשון ")?.isWeekend, false);
+    assert.equal(classifyDayLabel("יום שני")?.isWeekend, false);
+    assert.equal(classifyDayLabel("סופ״ש")?.isWeekend, true);
+    assert.equal(classifyDayLabel('סופ"ש')?.isWeekend, true);
+    assert.equal(classifyDayLabel("פסח א'")?.isWeekend, true);
+    assert.equal(classifyDayLabel(""), null);
+    assert.equal(classifyDayLabel(null), null);
+  });
+  test("parseSheetDates: day column overrides date-based weekend", () => {
+    const r = parseSheetDates([
+      ["תאריך", "יום"],
+      ["07/01/2027", "חמישי"],      // Thursday -> not weekend
+      ["14-16/01/2027", "סופ״ש"],   // weekend
+      ["20/04/2027", "פסח א'"],     // Tuesday holiday -> weekend
+      ["21/01/2027", ""],           // empty label -> fall back to date (Thursday)
+    ]);
+    assert.deepEqual(r.map((x) => x.isWeekend), [false, true, true, true]);
+    assert.deepEqual(r.map((x) => x.dayLabel), ["חמישי", "סופ״ש", "פסח א'", undefined]);
+  });
+  test("classifyDayLabel: שישי/שבת labels are weekend", () => {
+    assert.equal(classifyDayLabel("שישי")?.isWeekend, true);
+    assert.equal(classifyDayLabel("יום שבת")?.isWeekend, true);
+    const r = parseSheetDates([
+      ["תאריך", "יום"],
+      ["08/01/2027", "שישי"], // Friday
+      ["09/01/2027", "שבת"],  // Saturday
+    ]);
+    assert.deepEqual(r.map((x) => x.isWeekend), [true, true]);
+  });
+  test("classifyDayLabel: non-string cells (e.g. date serial shown as dddd) fall back to the date", () => {
+    assert.equal(classifyDayLabel(46026), null);
+    const r = parseSheetDates([
+      ["תאריך", "יום"],
+      ["11/01/2027", 46398], // Monday, numeric day cell
+      ["07/01/2027", 46394], // Thursday, numeric day cell
+    ]);
+    assert.deepEqual(r.map((x) => x.isWeekend), [false, true]);
+    assert.deepEqual(r.map((x) => x.dayLabel), [undefined, undefined]);
+  });
+  test("classifyDayLabel: weekday name contradicting the date falls back to the date", () => {
+    const sat = new Date(2027, 0, 9);
+    assert.equal(classifyDayLabel("חמישי", sat), null);
+    assert.deepEqual(classifyDayLabel("שבת", sat), { label: "שבת", isWeekend: true });
+    const r = parseSheetDates([
+      ["תאריך", "יום"],
+      ["09/01/2027", "חמישי"], // actually Saturday
+      ["11/01/2027", "שבת"],   // actually Monday
+    ]);
+    assert.deepEqual(r.map((x) => x.isWeekend), [true, false]);
+    assert.deepEqual(r.map((x) => x.dayLabel), [undefined, undefined]);
+  });
+  test("classifyDayLabel: bare 'יום' placeholder falls back to the date", () => {
+    assert.equal(classifyDayLabel("יום"), null);
+    assert.equal(classifyDayLabel(" יום' "), null);
+    const r = parseSheetDates([["תאריך", "יום"], ["11/01/2027", "יום"]]); // Monday
+    assert.deepEqual(r.map((x) => x.isWeekend), [false]);
+  });
+  test("classifyDayLabel: unrecognised labels (incl. abbreviations) stay holiday/weekend", () => {
+    assert.equal(classifyDayLabel("ב'")?.isWeekend, true);
+  });
+  test("parseSheetDates: day column header matched loosely", () => {
+    const r = parseSheetDates([
+      ["תאריך", "יום בשבוע"],
+      ["07/01/2027", "חמישי"],
+    ]);
+    assert.deepEqual(r.map((x) => [x.isWeekend, x.dayLabel]), [[false, "חמישי"]]);
+  });
+  test("parseCsvFile: day column is used for labels, not as shift type", () => {
+    const d = parseCsvFile(
+      "תאריך,יום,סוג\n07/01/2027,חמישי,בוקר\n08/01/2027,שישי\n20/04/2027,פסח א',ערב\n21/01/2027,,בוקר",
+      "DEF"
+    );
+    // sorted by date: 07/01 (Thu), 08/01 (Fri), 21/01 (Thu, empty label → date), 20/04 (holiday)
+    assert.deepEqual(d.map((x) => x.shift_type_id), ["בוקר", "DEF", "בוקר", "ערב"]);
+    assert.deepEqual(d.map((x) => x.is_weekend), [false, true, true, true]);
+    assert.deepEqual(d.map((x) => x.day_name), ["חמישי", "שישי", "חמישי", "פסח א'"]);
+  });
+  test("parseCsvFile: day column without shift-type column uses the default", () => {
+    const d = parseCsvFile("תאריך,יום\n07/01/2027,חמישי", "DEF");
+    assert.equal(d[0].shift_type_id, "DEF");
+    assert.equal(d[0].is_weekend, false);
   });
   test("parseXlsxSheets (mock file): per-sheet groups, empty/junk sheets dropped", () => {
     const g = parseXlsxSheets(buf("shift-dates.xlsx"));

@@ -41,23 +41,66 @@ export function parseCsvDate(s: string): Date | null {
   return null;
 }
 
-export function makeParsedDate(date: Date, shiftTypeId: string): ParsedShiftDate {
+function normalizeDayLabel(label: string): string {
+  return label
+    .replace(/["'״׳`]/g, "")
+    .replace(/^יום(\s+|$)/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const WEEKEND_DAY_INDEXES = new Set([5, 6]); // שישי, שבת
+
+export type DayInfo = { label: string; isWeekend: boolean };
+
+/**
+ * Classifies the "יום" column from a shift-dates sheet.
+ * - ראשון…חמישי → not a weekend (Thursday is a regular day when labelled so).
+ * - שישי / שבת → weekend.
+ * - Anything else (סופ"ש, a holiday name such as פסח א') → weekend/holiday.
+ * Returns null — so the caller falls back to the date — when the cell is empty,
+ * not a string (e.g. an Excel date serial formatted as "dddd"), a bare "יום",
+ * or a weekday name that contradicts the row's date.
+ */
+export function classifyDayLabel(raw: unknown, date?: Date): DayInfo | null {
+  if (typeof raw !== "string") return null;
+  const label = raw.trim();
+  const normalized = normalizeDayLabel(label);
+  if (!normalized) return null;
+  const dayIndex = HEBREW_DAYS.indexOf(normalized);
+  if (dayIndex === -1) return { label, isWeekend: true };
+  if (date && date.getDay() !== dayIndex) return null;
+  return { label, isWeekend: WEEKEND_DAY_INDEXES.has(dayIndex) };
+}
+
+/** Index of the day-label column in a header row ("יום", "יום בשבוע", …), or -1. */
+export function findDayColumn(header: string[]): number {
+  return header.findIndex((h, i) => i > 0 && h.startsWith("יום"));
+}
+
+export function makeParsedDate(
+  date: Date,
+  shiftTypeId: string,
+  dayInfo?: DayInfo | null
+): ParsedShiftDate {
   const isoDate = toIsoDate(date);
   return {
     date: isoDate,
     shift_type_id: shiftTypeId,
-    is_weekend: isWeekend(date),
+    is_weekend: dayInfo ? dayInfo.isWeekend : isWeekend(date),
     display_date: toDisplayDate(isoDate),
-    day_name: HEBREW_DAYS[date.getDay()],
+    day_name: dayInfo ? dayInfo.label : HEBREW_DAYS[date.getDay()],
   };
 }
 
-export type RawDate = { date: Date; isWeekend: boolean };
+export type RawDate = { date: Date; isWeekend: boolean; dayLabel?: string };
 export type SheetGroup = { sheetName: string; dates: RawDate[] };
 
 export function parseSheetDates(rows: unknown[][]): RawDate[] {
-  const hasHeader = rows[0]?.[0] === "תאריך";
+  const header = (rows[0] ?? []).map((c) => (c == null ? "" : String(c).trim()));
+  const hasHeader = header[0] === "תאריך";
   const dataStart = hasHeader ? 1 : 0;
+  const dayCol = hasHeader ? findDayColumn(header) : -1;
   const result: RawDate[] = [];
 
   for (let i = dataStart; i < rows.length; i++) {
@@ -79,7 +122,12 @@ export function parseSheetDates(rows: unknown[][]): RawDate[] {
     }
 
     if (!date || isNaN(date.getTime())) continue;
-    result.push({ date, isWeekend: isWeekend(date) });
+    const dayInfo = dayCol >= 0 ? classifyDayLabel(row[dayCol], date) : null;
+    result.push(
+      dayInfo
+        ? { date, isWeekend: dayInfo.isWeekend, dayLabel: dayInfo.label }
+        : { date, isWeekend: isWeekend(date) }
+    );
   }
 
   return result;
@@ -108,15 +156,20 @@ export function parseCsvFile(content: string, defaultShiftTypeId: string): Parse
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
+  const split = (line: string) => line.split(/[,\t]/).map((p) => p.trim());
 
-  const startIndex = lines.length > 0 && parseCsvDate(lines[0].split(/[,\t]+/)[0]) === null ? 1 : 0;
+  const hasHeader = lines.length > 0 && parseCsvDate(split(lines[0])[0]) === null;
+  const dayCol = hasHeader ? findDayColumn(split(lines[0])) : -1;
+  // Shift type is the first column after the date that isn't the day-label column.
+  const typeCol = dayCol === 1 ? 2 : 1;
   const dates: ParsedShiftDate[] = [];
 
-  for (let i = startIndex; i < lines.length; i++) {
-    const parts = lines[i].split(/[,\t]+/).map((p) => p.trim());
+  for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
+    const parts = split(lines[i]);
     const date = parseCsvDate(parts[0]);
     if (!date) continue;
-    dates.push(makeParsedDate(date, parts[1] || defaultShiftTypeId));
+    const dayInfo = dayCol >= 0 ? classifyDayLabel(parts[dayCol], date) : null;
+    dates.push(makeParsedDate(date, parts[typeCol] || defaultShiftTypeId, dayInfo));
   }
 
   return dates.sort((a, b) => a.date.localeCompare(b.date));

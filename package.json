@@ -56,5 +56,9 @@
     "tailwindcss": "^4",
     "tsx": "^4.22.4",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.10.1": true,
+    "bcrypt@6.0.0": true
   }
 }

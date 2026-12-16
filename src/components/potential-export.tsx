@@ -16,6 +16,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -30,7 +37,6 @@ import { ChevronUp, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import type { PotentialWorker, Quarter } from "@/lib/types";
 
-const ALL_BRANCHES = "__all__";
 const NO_BRANCH = "__none__";
 
 type SortKey = "name" | "worker_id" | "branch" | "shifts" | "weekends" | "is_exempt";
@@ -81,7 +87,8 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
   const [selectedQuarter, setSelectedQuarter] = useState("");
   const [workers, setWorkers] = useState<PotentialWorker[]>([]);
   const [loading, setLoading] = useState(false);
-  const [branch, setBranch] = useState(ALL_BRANCHES);
+  // Empty selection = all branches.
+  const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
   // Default sort: fewest shifts first, so workers with no shifts float to the top.
   const [sortKey, setSortKey] = useState<SortKey>("shifts");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -125,11 +132,9 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
 
   const rows = useMemo(() => {
     const filtered =
-      branch === ALL_BRANCHES
+      selectedBranches.length === 0
         ? workers
-        : branch === NO_BRANCH
-        ? workers.filter((w) => !w.branch)
-        : workers.filter((w) => w.branch === branch);
+        : workers.filter((w) => selectedBranches.includes(w.branch ?? NO_BRANCH));
 
     const dir = sortDir === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
@@ -158,7 +163,18 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
       if (cmp === 0) cmp = a.name.localeCompare(b.name, "he");
       return cmp * dir;
     });
-  }, [workers, branch, sortKey, sortDir]);
+  }, [workers, selectedBranches, sortKey, sortDir]);
+
+  function toggleBranch(b: string) {
+    setSelectedBranches((prev) =>
+      prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]
+    );
+  }
+
+  const branchLabel =
+    selectedBranches.length === 0
+      ? "כל הענפים"
+      : selectedBranches.map((b) => (b === NO_BRANCH ? "ללא ענף" : b)).join(", ");
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -175,8 +191,6 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
       toast.error("אין עובדים לייצוא");
       return;
     }
-    const branchLabel =
-      branch === ALL_BRANCHES ? "כל הענפים" : branch === NO_BRANCH ? "ללא ענף" : branch;
     const aoa = [
       ['שם', 'מספר עובד', 'ענף', 'משמרות', 'סופ"ש', "פטור?", "סיבת פטור"],
       ...rows.map((w) => [
@@ -233,20 +247,38 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
 
           <div className="space-y-1">
             <p className="text-xs text-muted-foreground">ענף</p>
-            <Select value={branch} onValueChange={(v) => v && setBranch(v)}>
-              <SelectTrigger className="w-44">
-                <SelectValue placeholder="ענף" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_BRANCHES}>כל הענפים</SelectItem>
+            <DropdownMenu>
+              <DropdownMenuTrigger className="flex h-8 w-44 items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2.5 pl-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50">
+                <span className="truncate">{branchLabel}</span>
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuCheckboxItem
+                  checked={selectedBranches.length === 0}
+                  onCheckedChange={() => setSelectedBranches([])}
+                >
+                  כל הענפים
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
                 {branches.map((b) => (
-                  <SelectItem key={b} value={b}>
+                  <DropdownMenuCheckboxItem
+                    key={b}
+                    checked={selectedBranches.includes(b)}
+                    onCheckedChange={() => toggleBranch(b)}
+                  >
                     {b}
-                  </SelectItem>
+                  </DropdownMenuCheckboxItem>
                 ))}
-                {hasNoBranch && <SelectItem value={NO_BRANCH}>ללא ענף</SelectItem>}
-              </SelectContent>
-            </Select>
+                {hasNoBranch && (
+                  <DropdownMenuCheckboxItem
+                    checked={selectedBranches.includes(NO_BRANCH)}
+                    onCheckedChange={() => toggleBranch(NO_BRANCH)}
+                  >
+                    ללא ענף
+                  </DropdownMenuCheckboxItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           <span className="text-xs text-muted-foreground pb-2">{rows.length} עובדים</span>

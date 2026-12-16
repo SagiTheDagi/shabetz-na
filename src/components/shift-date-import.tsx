@@ -12,6 +12,7 @@ import { handleImportInput, isExcelFile } from "@/lib/file-import";
 import type { Quarter, ShiftType } from "@/lib/types";
 import type { ParsedShiftDate } from "@/lib/file-parser";
 import { parseXlsxSheets, parseCsvFile, makeParsedDate, type SheetGroup } from "@/lib/shift-date-file-parser";
+import { suggestShiftTypeForSheet } from "@/lib/sheet-shift-type-match";
 
 export function ShiftDateImport() {
   const [quarters, setQuarters] = useState<Quarter[]>([]);
@@ -53,11 +54,13 @@ export function ShiftDateImport() {
           toast.error("לא נמצאו תאריכים בקובץ");
           return;
         }
-        const defaultMappings: Record<string, string> = {};
-        for (const g of groups) defaultMappings[g.sheetName] = defaultType;
+        const suggested: Record<string, string> = {};
+        for (const g of groups) suggested[g.sheetName] = suggestShiftTypeForSheet(g.sheetName, shiftTypes);
+        const unmatched = groups.filter((g) => !suggested[g.sheetName]).length;
         setSheetGroups(groups);
-        setSheetMappings(defaultMappings);
+        setSheetMappings(suggested);
         toast.success(`נמצאו ${groups.length} גיליונות עם ${groups.reduce((s, g) => s + g.dates.length, 0)} תאריכים`);
+        if (unmatched > 0) toast.info(`${unmatched} גיליונות לא שויכו אוטומטית — בחר סוג משמרת ידנית`);
       } else {
         const content = await file.text();
         const dates = parseCsvFile(content, defaultType);
@@ -218,7 +221,9 @@ export function ShiftDateImport() {
                           onValueChange={(v) => setSheetMappings((prev) => ({ ...prev, [g.sheetName]: v as string }))}
                         >
                           <SelectTrigger className="w-48">
-                            <SelectValue placeholder="בחר סוג משמרת" />
+                            <SelectValue placeholder="בחר סוג משמרת">
+                              {(v: string | null) => (v ? shiftTypeMap.get(v) ?? v : "בחר סוג משמרת")}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             {shiftTypes.map((st) => (

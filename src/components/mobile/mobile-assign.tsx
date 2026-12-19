@@ -32,6 +32,8 @@ export interface MCandidate {
   is_eligible: boolean;
   availability_status: string | null;
   days_since_last_shift: number | null;
+  pair_partner_of: string | null;
+  reserve_this_quarter: boolean;
   warnings: AssignmentWarning[];
 }
 
@@ -64,10 +66,13 @@ function note(c: MCandidate): { text: string; color: string } {
   if (c.is_exempt === 1) return { text: `פטור${c.exemption_reason ? " · " + c.exemption_reason : ""}`, color: SEV_COLOR.red };
   if (!c.is_eligible) return { text: "לא כשיר למשמרת זו", color: SEV_COLOR.red };
   if (c.availability_status === "unavailable") return { text: "לא יכול ביום זה", color: SEV_COLOR.red };
+  const red = c.warnings.find((x) => x.severity === "red");
+  if (red) return { text: red.message, color: SEV_COLOR.red };
   if (c.availability_status === "prefer_not_work") return { text: "מעדיף לא לעבוד ביום זה", color: SEV_COLOR.amber };
   if (c.availability_status === "prefer_work") return { text: "מעדיף לעבוד ביום זה", color: SEV_COLOR.green };
   const w = c.warnings.find((x) => x.severity !== "green");
   if (w) return { text: w.message, color: SEV_COLOR[w.severity] };
+  if (c.pair_partner_of) return { text: `זוג של ${c.pair_partner_of}`, color: SEV_COLOR.green };
   return { text: c.rank_name, color: "#75798c" };
 }
 
@@ -209,6 +214,8 @@ export function MobileAssign({
     const sev = (c: MCandidate) => c.warnings.reduce((m, w) => Math.max(m, sevRank[w.severity] ?? 0), 0);
     const days = (c: MCandidate) => c.days_since_last_shift ?? -1;
     return [...l].sort((a, b) => {
+      const pp = (a.pair_partner_of ? 0 : 1) - (b.pair_partner_of ? 0 : 1);
+      if (pp) return pp;
       const sc = sev(a) - sev(b);
       if (sc) return sc;
       const pa = a.eligibility_priority ?? 999;
@@ -418,6 +425,7 @@ export function MobileAssign({
             const meta = [
               c.days_since_last_shift !== null ? `${c.days_since_last_shift} ימים` : null,
               shiftCount !== undefined ? `${shiftCount} מש׳` : null,
+              c.reserve_this_quarter ? "רזרבה כבר" : null,
             ].filter(Boolean).join(" · ");
             return (
               <div

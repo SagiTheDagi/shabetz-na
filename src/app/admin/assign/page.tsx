@@ -75,6 +75,9 @@ interface WorkerSuggestion {
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
   assigned_this_quarter: boolean;
+  reserve_this_quarter: boolean;
+  /** Name of the other-slot worker this one swapped roles with this quarter. */
+  pair_partner_of: string | null;
   availability_status: string | null;
   /** Free text reason for availability constraint (from form import). */
   availability_note: string | null;
@@ -215,8 +218,14 @@ function WorkerCard({
               <span className="text-red-400">לא יכול</span>
             )
           )}
+          {worker.pair_partner_of && (
+            <span className="text-green-400 font-medium">זוג של {worker.pair_partner_of}</span>
+          )}
           {worker.assigned_this_quarter && (
             <span className="text-amber-400">שובץ כבר</span>
+          )}
+          {worker.reserve_this_quarter && (
+            <span className="text-blue-400">רזרבה כבר</span>
           )}
           {worker.receives_shift_allocation === 0 && (
             <span className="nocturne-text-muted">ללא הקצאה</span>
@@ -654,6 +663,11 @@ function WorkerPanel({
       w.warnings.reduce((m, warn) => Math.max(m, severityRank[warn.severity] ?? 0), 0);
 
     return [...list].sort((a, b) => {
+      // 0: recommended pair partner (swap roles with the other slot's worker) —
+      // always on top, even with red warnings
+      const pp = (a.pair_partner_of ? 0 : 1) - (b.pair_partner_of ? 0 : 1);
+      if (pp !== 0) return pp;
+
       // 1st: warning color (green → orange → amber → red)
       const sc = workerSeverity(a) - workerSeverity(b);
       if (sc !== 0) return sc;

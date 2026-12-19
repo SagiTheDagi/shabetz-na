@@ -80,23 +80,33 @@ export function getWorkerWarnings(
     });
   }
 
-  // Check already assigned this quarter (reserve does not count as a shift)
+  // Shift and reserve are counted separately: a worker normally does one of
+  // each per quarter. Only the role being filled is checked.
   const existingAssignment = db
     .prepare(
       `SELECT sa.assignment_id FROM ShiftAssignment sa
        JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
-       WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'shift'`
+       WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = ?
+         AND sa.shift_date_id != ?`
     )
-    .get(workerId, shiftDate.quarter_id) as
+    .get(workerId, shiftDate.quarter_id, role, shiftDateId) as
     | { assignment_id: string }
     | undefined;
 
   if (existingAssignment) {
-    warnings.push({
-      type: "already_assigned_quarter",
-      severity: "amber",
-      message: "העובד כבר שובץ ברבעון זה",
-    });
+    warnings.push(
+      role === "reserve"
+        ? {
+            type: "already_reserve_quarter",
+            severity: "red",
+            message: "העובד כבר שובץ כרזרבה ברבעון זה",
+          }
+        : {
+            type: "already_assigned_quarter",
+            severity: "amber",
+            message: "העובד כבר שובץ ברבעון זה",
+          }
+    );
   }
 
   // Check weekend limit (max 1 per year) — exempt shift types (GUARD) don't count
@@ -181,6 +191,14 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
   assigned_this_quarter: boolean;
+  /** Already holds a reserve slot elsewhere this quarter. */
+  reserve_this_quarter: boolean;
+  /**
+   * Set when this worker and the one already in the other role on this date
+   * had the roles swapped on another date this quarter (A shift + B reserve,
+   * then B shift + A reserve). Holds the other worker's name.
+   */
+  pair_partner_of: string | null;
   availability_status: string | null;
   /** Free text behind the availability row, when it came from a parsed import. */
   availability_note: string | null;
@@ -212,6 +230,33 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     )
     .all() as (Worker & { rank_name: string })[];
 
+  // Recommended partner: whoever already sits in the other role here, find the
+  // dates this quarter where they held *this* role, and suggest the worker who
+  // held the other role there (swap the pair).
+  const otherRole = role === "shift" ? "reserve" : "shift";
+  const otherHere = db
+    .prepare(
+      `SELECT w.worker_id, w.name FROM ShiftAssignment sa
+       JOIN Worker w ON w.worker_id = sa.worker_id
+       WHERE sa.shift_date_id = ? AND sa.role = ?`
+    )
+    .get(shiftDateId, otherRole) as { worker_id: string; name: string } | undefined;
+  const partnerIds = new Set<string>();
+  if (otherHere) {
+    const rows = db
+      .prepare(
+        `SELECT p.worker_id FROM ShiftAssignment x
+         JOIN ShiftDate sd ON sd.shift_date_id = x.shift_date_id
+         JOIN ShiftAssignment p ON p.shift_date_id = x.shift_date_id AND p.role = ?
+         WHERE x.worker_id = ? AND x.role = ? AND sd.quarter_id = ?
+           AND x.shift_date_id != ? AND p.worker_id != x.worker_id`
+      )
+      .all(otherRole, otherHere.worker_id, role, shiftDate.quarter_id, shiftDateId) as {
+      worker_id: string;
+    }[];
+    for (const r of rows) partnerIds.add(r.worker_id);
+  }
+
   const results = workers.map((worker) => {
     const warnings = getWorkerWarnings(worker.worker_id, shiftDateId, role);
 
@@ -238,9 +283,21 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       .prepare(
         `SELECT sa.assignment_id FROM ShiftAssignment sa
          JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
-         WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'shift'`
+         WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'shift'
+           AND sa.shift_date_id != ?`
       )
-      .get(worker.worker_id, shiftDate.quarter_id) as
+      .get(worker.worker_id, shiftDate.quarter_id, shiftDateId) as
+      | { assignment_id: string }
+      | undefined;
+
+    const reserved = db
+      .prepare(
+        `SELECT sa.assignment_id FROM ShiftAssignment sa
+         JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
+         WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'reserve'
+           AND sa.shift_date_id != ?`
+      )
+      .get(worker.worker_id, shiftDate.quarter_id, shiftDateId) as
       | { assignment_id: string }
       | undefined;
 
@@ -280,6 +337,8 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       warnings,
       days_since_last_shift: daysSince,
       assigned_this_quarter: !!assigned,
+      reserve_this_quarter: !!reserved,
+      pair_partner_of: partnerIds.has(worker.worker_id) ? otherHere!.name : null,
       availability_status: avail?.status || null,
       availability_note: avail?.note ?? null,
       availability_source: avail?.source ?? null,
@@ -290,6 +349,10 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
 
   // Sort: eligible first, then by availability, priority, days since last, not assigned, preference
   results.sort((a, b) => {
+    // 0. Recommended pair partner always first, whatever its warnings
+    const aPair = a.pair_partner_of ? 0 : 1;
+    const bPair = b.pair_partner_of ? 0 : 1;
+    if (aPair !== bPair) return aPair - bPair;
     // 1. Non-exempt before exempt
     if (a.is_exempt !== b.is_exempt) return a.is_exempt - b.is_exempt;
     // 2. Eligible before ineligible
@@ -302,9 +365,10 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     const aPri = a.eligibility_priority ?? 999;
     const bPri = b.eligibility_priority ?? 999;
     if (aPri !== bPri) return aPri - bPri;
-    // 5. Not assigned this quarter first
-    if (a.assigned_this_quarter !== b.assigned_this_quarter)
-      return a.assigned_this_quarter ? 1 : -1;
+    // 5. Not yet holding this role this quarter first
+    const aTaken = role === "reserve" ? a.reserve_this_quarter : a.assigned_this_quarter;
+    const bTaken = role === "reserve" ? b.reserve_this_quarter : b.assigned_this_quarter;
+    if (aTaken !== bTaken) return aTaken ? 1 : -1;
     // 6. More days since last shift first
     const aDays = a.days_since_last_shift ?? 9999;
     const bDays = b.days_since_last_shift ?? 9999;

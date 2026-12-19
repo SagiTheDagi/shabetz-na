@@ -116,6 +116,21 @@ describe("getWorkerWarnings", () => {
     db.prepare("UPDATE ShiftAssignment SET role='reserve'").run();
     assert.deepEqual(getWorkerWarnings("1", "W2"), [], "reserve does not count");
   });
+  it("reserve twice in a quarter -> red; shift does not block reserve and vice versa", () => {
+    addWorker("1"); addWorker("2");
+    addShiftDate("S2", "2026-07-20");
+    addShiftDate("OLD", "2026-05-01", { quarter: "2026-Q2" });
+    assign("S2", "1", "reserve");
+    assign("S2", "2", "shift");
+    const r = getWorkerWarnings("1", "S1", "reserve");
+    assert.deepEqual(types(r), ["already_reserve_quarter"]);
+    assert.equal(r[0].severity, "red");
+    assert.deepEqual(getWorkerWarnings("2", "S1", "reserve"), [], "a shift does not count against reserve");
+    assert.deepEqual(getWorkerWarnings("1", "S1", "shift"), [], "a reserve does not count against shift");
+    assert.deepEqual(getWorkerWarnings("1", "S2", "reserve"), [], "own slot does not count");
+    db.prepare("UPDATE ShiftAssignment SET shift_date_id='OLD' WHERE worker_id='1'").run();
+    assert.deepEqual(getWorkerWarnings("1", "S1", "reserve"), [], "other quarter ignored");
+  });
   it("same worker as shift and reserve on one date -> red", () => {
     addWorker("1"); addWorker("2");
     assign("S1", "1", "shift");
@@ -183,6 +198,49 @@ describe("getSortedWorkers", () => {
     addWorker("n"); addWorker("p"); addWorker("x");
     avail("p", "2026-07-10", "prefer_work"); avail("x", "2026-07-10", "prefer_not_work");
     assert.deepEqual(order(), ["p", "n", "x"]);
+  });
+  it("reserve role: not-yet-reserve before already-reserve; shift history does not matter", () => {
+    addWorker("a"); addWorker("b"); addWorker("c");
+    addShiftDate("S2", "2026-07-20"); addShiftDate("S3", "2026-07-25");
+    assign("S2", "a", "reserve");
+    assign("S3", "b", "shift");
+    const ids = getSortedWorkers("S1", "reserve").map((w) => w.worker_id).filter((i) => i !== "admin");
+    assert.deepEqual(ids, ["b", "c", "a"]);
+    assert.equal(getSortedWorkers("S1", "reserve").find((w) => w.worker_id === "a")!.reserve_this_quarter, true);
+  });
+  it("pair partner: swapped roles from another date float to the top, both directions", () => {
+    addWorker("benny", { name: "בני" }); addWorker("yossi", { name: "יוסי" }); addWorker("z");
+    addShiftDate("S2", "2026-07-20");
+    assign("S2", "benny", "shift");
+    assign("S2", "yossi", "reserve");
+    // yossi takes the shift on S1 -> benny is the recommended reserve
+    assign("S1", "yossi", "shift");
+    const res = getSortedWorkers("S1", "reserve").filter((w) => w.worker_id !== "admin");
+    assert.equal(res[0].worker_id, "benny");
+    assert.equal(res[0].pair_partner_of, "יוסי");
+    assert.equal(res.find((w) => w.worker_id === "z")!.pair_partner_of, null);
+    // reverse: benny is the reserve on S1 -> yossi recommended for the shift
+    db.prepare("DELETE FROM ShiftAssignment WHERE shift_date_id='S1'").run();
+    assign("S1", "benny", "reserve");
+    const sh = getSortedWorkers("S1", "shift").filter((w) => w.worker_id !== "admin");
+    assert.equal(sh[0].worker_id, "yossi");
+    assert.equal(sh[0].pair_partner_of, "בני");
+  });
+  it("pair partner stays first even when unavailable / exempt", () => {
+    addWorker("benny", { exempt: 1 }); addWorker("yossi"); addWorker("z");
+    addShiftDate("S2", "2026-07-20");
+    assign("S2", "benny", "shift"); assign("S2", "yossi", "reserve");
+    assign("S1", "yossi", "shift");
+    avail("benny", "2026-07-10", "unavailable");
+    assert.equal(getSortedWorkers("S1", "reserve")[0].worker_id, "benny");
+  });
+  it("no pair partner when the other slot is empty or the pairing was in another quarter", () => {
+    addWorker("a"); addWorker("b");
+    addShiftDate("OLD", "2026-05-01", { quarter: "2026-Q2" });
+    assign("OLD", "a", "shift"); assign("OLD", "b", "reserve");
+    assert.ok(getSortedWorkers("S1", "reserve").every((w) => w.pair_partner_of === null));
+    assign("S1", "b", "shift");
+    assert.ok(getSortedWorkers("S1", "reserve").every((w) => w.pair_partner_of === null));
   });
   it("exposes eligibility, availability note/source and assigned flag", () => {
     addWorker("1");

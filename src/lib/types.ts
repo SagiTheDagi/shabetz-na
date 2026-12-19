@@ -136,6 +136,10 @@ export interface WorkerSuggestion extends WorkerWithRank {
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
   assigned_this_quarter: boolean;
+  /** Already holds a reserve slot elsewhere this quarter. */
+  reserve_this_quarter: boolean;
+  /** Name of the other-slot worker this one swapped roles with this quarter (recommended pair). */
+  pair_partner_of: string | null;
   availability_status: AvailabilityStatus | null;
   eligibility_priority: number | null;
   is_eligible: boolean;

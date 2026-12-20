@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWorkersXlsx, parseCsvWorkers, excelDateToIso, normalizePhone, autoMapRanks } from "../worker-file-parser";
 import * as XLSX from "xlsx";
-import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates, classifyDayLabel } from "../shift-date-file-parser";
+import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates, classifyDayLabel, listDepartments, filterByDepartment } from "../shift-date-file-parser";
 import { parseFormBuffer, autoMatchWorker, type WorkerOption } from "../form-response-parser";
 
 const fx = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -245,6 +245,27 @@ describe("shift-date parsers", () => {
       ["07/01/2027", "חמישי"],
     ]);
     assert.deepEqual(r.map((x) => [x.isWeekend, x.dayLabel]), [[false, "חמישי"]]);
+  });
+  test("parseSheetDates: department column read; filter keeps only that department", () => {
+    const r = parseSheetDates([
+      ["תאריך", "יום", "מחלקה", "שם"],
+      ["03/01/2027", "ראשון", "מעוף"],
+      ["06/01/2027", "רביעי"],
+      ["11/01/2027", "שני", " מעוף "],
+      ["12/01/2027", "שלישי", "אחר"],
+    ]);
+    assert.deepEqual(r.map((x) => x.department), ["מעוף", undefined, "מעוף", "אחר"]);
+    assert.deepEqual(listDepartments(r), ["מעוף", "אחר"]);
+    assert.equal(filterByDepartment(r, "מעוף").length, 2);
+    assert.equal(filterByDepartment(r, "").length, 4);
+  });
+  test("parseCsvFile: department column is read, not used as shift type", () => {
+    const d = parseCsvFile("תאריך,יום,מחלקה,סוג\n07/01/2027,חמישי,מעוף,בוקר\n10/01/2027,ראשון,,ערב", "DEF");
+    assert.deepEqual(d.map((x) => [x.shift_type_id, x.department]), [["בוקר", "מעוף"], ["ערב", undefined]]);
+    assert.deepEqual(filterByDepartment(d, "מעוף").map((x) => x.date), ["2027-01-07"]);
+    assert.equal(filterByDepartment(d, null).length, 2);
+    const noType = parseCsvFile("תאריך,יום,מחלקה\n07/01/2027,חמישי,מעוף", "DEF");
+    assert.deepEqual(noType.map((x) => x.shift_type_id), ["DEF"]);
   });
   test("parseCsvFile: day column is used for labels, not as shift type", () => {
     const d = parseCsvFile(

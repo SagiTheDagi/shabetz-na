@@ -6,6 +6,7 @@ export interface ParsedShiftDate {
   is_weekend: boolean;
   display_date: string; // DD/MM/YYYY
   day_name: string;
+  department?: string; // from the file's "מחלקה" column, used only to filter before upload
 }
 
 function parseDateString(raw: string): Date | null {

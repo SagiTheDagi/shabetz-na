@@ -11,8 +11,21 @@ import { toast } from "sonner";
 import { handleImportInput, isExcelFile } from "@/lib/file-import";
 import type { Quarter, ShiftType } from "@/lib/types";
 import type { ParsedShiftDate } from "@/lib/file-parser";
-import { parseXlsxSheets, parseCsvFile, makeParsedDate, type SheetGroup } from "@/lib/shift-date-file-parser";
+import {
+  parseXlsxSheets,
+  parseCsvFile,
+  makeParsedDate,
+  listDepartments,
+  filterByDepartment,
+  type SheetGroup,
+} from "@/lib/shift-date-file-parser";
 import { suggestShiftTypeForSheet } from "@/lib/sheet-shift-type-match";
+
+/** One department → preselect it; none → no filter; several → the admin must choose (null). */
+function defaultDepartment(depts: string[]): string | null {
+  if (depts.length === 0) return "";
+  return depts.length === 1 ? depts[0] : null;
+}
 
 export function ShiftDateImport() {
   const [quarters, setQuarters] = useState<Quarter[]>([]);
@@ -24,6 +37,9 @@ export function ShiftDateImport() {
   const [newEndDate, setNewEndDate] = useState("");
   const [sheetGroups, setSheetGroups] = useState<SheetGroup[]>([]);
   const [sheetMappings, setSheetMappings] = useState<Record<string, string>>({});
+  const [departments, setDepartments] = useState<string[]>([]);
+  // null = the file has several departments and none is chosen yet; "" = all rows.
+  const [department, setDepartment] = useState<string | null>("");
   const [parsedDates, setParsedDates] = useState<ParsedShiftDate[]>([]);
   const [uploading, setUploading] = useState(false);
 
@@ -44,6 +60,8 @@ export function ShiftDateImport() {
     return handleImportInput(e, async (file) => {
       setSheetGroups([]);
       setSheetMappings({});
+      setDepartments([]);
+      setDepartment("");
       setParsedDates([]);
 
       const defaultType = shiftTypes[0]?.shift_type_id ?? "";
@@ -57,9 +75,19 @@ export function ShiftDateImport() {
         const suggested: Record<string, string> = {};
         for (const g of groups) suggested[g.sheetName] = suggestShiftTypeForSheet(g.sheetName, shiftTypes);
         const unmatched = groups.filter((g) => !suggested[g.sheetName]).length;
+        const depts = listDepartments(groups.flatMap((g) => g.dates));
+        const defaultDept = defaultDepartment(depts);
         setSheetGroups(groups);
         setSheetMappings(suggested);
-        toast.success(`נמצאו ${groups.length} גיליונות עם ${groups.reduce((s, g) => s + g.dates.length, 0)} תאריכים`);
+        setDepartments(depts);
+        setDepartment(defaultDept);
+        const total = groups.reduce((s, g) => s + filterByDepartment(g.dates, defaultDept).length, 0);
+        toast.success(
+          defaultDept
+            ? `נמצאו ${groups.length} גיליונות עם ${total} תאריכים למחלקה ${defaultDept}`
+            : `נמצאו ${groups.length} גיליונות עם ${total} תאריכים`
+        );
+        if (defaultDept === null) toast.info(`בקובץ ${depts.length} מחלקות — בחר מחלקה`);
         if (unmatched > 0) toast.info(`${unmatched} גיליונות לא שויכו אוטומטית — בחר סוג משמרת ידנית`);
       } else {
         const content = await file.text();
@@ -68,27 +96,42 @@ export function ShiftDateImport() {
           toast.error("לא נמצאו תאריכים תקינים בקובץ");
           return;
         }
+        const depts = listDepartments(dates);
+        const defaultDept = defaultDepartment(depts);
+        setDepartments(depts);
+        setDepartment(defaultDept);
         setParsedDates(dates);
-        toast.success(`נמצאו ${dates.length} תאריכים`);
+        toast.success(
+          defaultDept
+            ? `נמצאו ${filterByDepartment(dates, defaultDept).length} תאריכים למחלקה ${defaultDept}`
+            : `נמצאו ${dates.length} תאריכים`
+        );
+        if (defaultDept === null) toast.info(`בקובץ ${depts.length} מחלקות — בחר מחלקה`);
       }
     });
   }
 
   function confirmSheetMappings() {
+    if (department === null) return;
     const all: ParsedShiftDate[] = [];
     for (const g of sheetGroups) {
+      const rows = filterByDepartment(g.dates, department);
+      if (rows.length === 0) continue;
       const shiftTypeId = sheetMappings[g.sheetName] ?? shiftTypes[0]?.shift_type_id ?? "";
-      for (const raw of g.dates) {
+      for (const raw of rows) {
         all.push(
           makeParsedDate(
             raw.date,
             shiftTypeId,
-            raw.dayLabel ? { label: raw.dayLabel, isWeekend: raw.isWeekend } : null
+            raw.dayLabel ? { label: raw.dayLabel, isWeekend: raw.isWeekend } : null,
+            raw.department
           )
         );
       }
     }
     all.sort((a, b) => a.date.localeCompare(b.date));
+    // The mapped rows only hold the chosen department, so only it stays selectable.
+    setDepartments(listDepartments(all));
     setParsedDates(all);
     setSheetGroups([]);
     toast.success(`${all.length} תאריכים מוכנים להעלאה`);
@@ -112,16 +155,16 @@ export function ShiftDateImport() {
   }
 
   async function handleUpload() {
-    if (!selectedQuarter || parsedDates.length === 0) return;
+    if (!selectedQuarter || department === null || visibleDates.length === 0) return;
     setUploading(true);
 
     const quarter = quarters.find((q) => q.quarter_id === selectedQuarter);
     const filtered = quarter
-      ? parsedDates.filter((d) => d.date >= quarter.start_date && d.date <= quarter.end_date)
-      : parsedDates;
+      ? visibleDates.filter((d) => d.date >= quarter.start_date && d.date <= quarter.end_date)
+      : visibleDates;
 
-    if (filtered.length < parsedDates.length) {
-      toast.info(`סוננו ${parsedDates.length - filtered.length} תאריכים מחוץ לטווח הרבעון`);
+    if (filtered.length < visibleDates.length) {
+      toast.info(`סוננו ${visibleDates.length - filtered.length} תאריכים מחוץ לטווח הרבעון`);
     }
 
     const res = await fetch("/api/shifts", {
@@ -143,8 +186,13 @@ export function ShiftDateImport() {
   }
 
   const shiftTypeMap = new Map(shiftTypes.map((st) => [st.shift_type_id, st.name]));
-  const weekendCount = parsedDates.filter((d) => d.is_weekend).length;
-  const allMapped = sheetGroups.length > 0 && sheetGroups.every((g) => sheetMappings[g.sheetName]);
+  // XLSX rows are already filtered when the sheet mapping is confirmed; CSV rows are filtered here.
+  const visibleDates = filterByDepartment(parsedDates, department);
+  const weekendCount = visibleDates.filter((d) => d.is_weekend).length;
+  const sheetsWithRows = sheetGroups.filter((g) => filterByDepartment(g.dates, department).length > 0);
+  const allMapped =
+    department !== null && sheetsWithRows.length > 0 && sheetsWithRows.every((g) => sheetMappings[g.sheetName]);
+  const showDepartmentPicker = departments.length > 0 && (sheetGroups.length > 0 || parsedDates.length > 0);
 
   return (
     <div className="space-y-6">
@@ -199,6 +247,28 @@ export function ShiftDateImport() {
             <p className="text-xs text-muted-foreground mt-2">XLSX / CSV — כל גיליון = סוג משמרת</p>
           </div>
 
+          {showDepartmentPicker && (
+            <div className="flex items-center gap-3">
+              <Label className="shrink-0">מחלקה</Label>
+              <Select
+                value={department === null ? null : department || "__all__"}
+                onValueChange={(v) => v && setDepartment(v === "__all__" ? "" : (v as string))}
+              >
+                <SelectTrigger className="w-48">
+                  <SelectValue>
+                    {(v: string | null) => (v == null ? "בחר מחלקה" : v === "__all__" ? "כל השורות" : v)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {departments.map((d) => (
+                    <SelectItem key={d} value={d}>{d}</SelectItem>
+                  ))}
+                  <SelectItem value="__all__">כל השורות</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-xs text-muted-foreground">רק שורות שבעמודת &quot;מחלקה&quot; שלהן מופיעה המחלקה הנבחרת</span>
+            </div>
+          )}
           {sheetGroups.length > 0 && (
             <div className="space-y-3">
               <p className="text-sm font-medium">שייך כל גיליון לסוג משמרת:</p>
@@ -214,7 +284,7 @@ export function ShiftDateImport() {
                   {sheetGroups.map((g) => (
                     <TableRow key={g.sheetName}>
                       <TableCell className="font-medium">{g.sheetName}</TableCell>
-                      <TableCell>{g.dates.length}</TableCell>
+                      <TableCell>{filterByDepartment(g.dates, department).length}</TableCell>
                       <TableCell>
                         <Select
                           value={sheetMappings[g.sheetName] ?? ""}
@@ -247,13 +317,13 @@ export function ShiftDateImport() {
           {parsedDates.length > 0 && (
             <>
               <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                <span>{parsedDates.length} תאריכים</span>
+                <span>{visibleDates.length} תאריכים</span>
                 <span>{weekendCount} סופ&quot;ש / חגים</span>
                 {selectedQuarter && (() => {
                   const q = quarters.find((q) => q.quarter_id === selectedQuarter);
                   if (!q) return null;
-                  const inRange = parsedDates.filter((d) => d.date >= q.start_date && d.date <= q.end_date).length;
-                  return inRange < parsedDates.length
+                  const inRange = visibleDates.filter((d) => d.date >= q.start_date && d.date <= q.end_date).length;
+                  return inRange < visibleDates.length
                     ? <span className="text-amber-500">{inRange} בטווח הרבעון הנבחר</span>
                     : null;
                 })()}
@@ -271,7 +341,7 @@ export function ShiftDateImport() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {parsedDates.map((d, i) => (
+                    {visibleDates.map((d, i) => (
                       <TableRow key={i}>
                         <TableCell>{i + 1}</TableCell>
                         <TableCell>{d.display_date}</TableCell>
@@ -284,7 +354,7 @@ export function ShiftDateImport() {
                 </Table>
               </div>
 
-              <Button onClick={handleUpload} disabled={!selectedQuarter || uploading} className="w-full">
+              <Button onClick={handleUpload} disabled={!selectedQuarter || department === null || visibleDates.length === 0 || uploading} className="w-full">
                 {uploading ? "מעלה..." : "אישור והעלאה"}
               </Button>
             </>

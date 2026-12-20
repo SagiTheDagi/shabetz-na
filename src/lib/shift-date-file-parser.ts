@@ -81,26 +81,56 @@ export function findDayColumn(header: string[]): number {
 export function makeParsedDate(
   date: Date,
   shiftTypeId: string,
-  dayInfo?: DayInfo | null
+  dayInfo?: DayInfo | null,
+  department?: string
 ): ParsedShiftDate {
   const isoDate = toIsoDate(date);
-  return {
+  const parsed: ParsedShiftDate = {
     date: isoDate,
     shift_type_id: shiftTypeId,
     is_weekend: dayInfo ? dayInfo.isWeekend : isWeekend(date),
     display_date: toDisplayDate(isoDate),
     day_name: dayInfo ? dayInfo.label : HEBREW_DAYS[date.getDay()],
   };
+  if (department) parsed.department = department;
+  return parsed;
 }
 
-export type RawDate = { date: Date; isWeekend: boolean; dayLabel?: string };
+export type RawDate = { date: Date; isWeekend: boolean; dayLabel?: string; department?: string };
 export type SheetGroup = { sheetName: string; dates: RawDate[] };
+
+/** Index of the department column ("מחלקה") in a header row, or -1. */
+export function findDepartmentColumn(header: string[]): number {
+  return header.findIndex((h, i) => i > 0 && h.startsWith("מחלקה"));
+}
+
+type HasDepartment = { department?: string };
+
+/** Distinct department values, in order of first appearance. */
+export function listDepartments(dates: Iterable<HasDepartment>): string[] {
+  const seen = new Set<string>();
+  for (const d of dates) if (d.department) seen.add(d.department);
+  return [...seen];
+}
+
+/**
+ * Keeps only the rows of one department. A shared file lists every unit's shifts;
+ * the "מחלקה" column marks which rows belong to which unit. Empty/null department = no filter.
+ */
+export function filterByDepartment<T extends HasDepartment>(dates: T[], department: string | null): T[] {
+  return department ? dates.filter((d) => d.department === department) : dates;
+}
+
+function cellText(v: unknown): string {
+  return v == null ? "" : String(v).trim();
+}
 
 export function parseSheetDates(rows: unknown[][]): RawDate[] {
   const header = (rows[0] ?? []).map((c) => (c == null ? "" : String(c).trim()));
   const hasHeader = header[0] === "תאריך";
   const dataStart = hasHeader ? 1 : 0;
   const dayCol = hasHeader ? findDayColumn(header) : -1;
+  const deptCol = hasHeader ? findDepartmentColumn(header) : -1;
   const result: RawDate[] = [];
 
   for (let i = dataStart; i < rows.length; i++) {
@@ -123,11 +153,12 @@ export function parseSheetDates(rows: unknown[][]): RawDate[] {
 
     if (!date || isNaN(date.getTime())) continue;
     const dayInfo = dayCol >= 0 ? classifyDayLabel(row[dayCol], date) : null;
-    result.push(
-      dayInfo
-        ? { date, isWeekend: dayInfo.isWeekend, dayLabel: dayInfo.label }
-        : { date, isWeekend: isWeekend(date) }
-    );
+    const entry: RawDate = dayInfo
+      ? { date, isWeekend: dayInfo.isWeekend, dayLabel: dayInfo.label }
+      : { date, isWeekend: isWeekend(date) };
+    const dept = deptCol >= 0 ? cellText(row[deptCol]) : "";
+    if (dept) entry.department = dept;
+    result.push(entry);
   }
 
   return result;
@@ -159,9 +190,12 @@ export function parseCsvFile(content: string, defaultShiftTypeId: string): Parse
   const split = (line: string) => line.split(/[,\t]/).map((p) => p.trim());
 
   const hasHeader = lines.length > 0 && parseCsvDate(split(lines[0])[0]) === null;
-  const dayCol = hasHeader ? findDayColumn(split(lines[0])) : -1;
-  // Shift type is the first column after the date that isn't the day-label column.
-  const typeCol = dayCol === 1 ? 2 : 1;
+  const header = hasHeader ? split(lines[0]) : [];
+  const dayCol = hasHeader ? findDayColumn(header) : -1;
+  const deptCol = hasHeader ? findDepartmentColumn(header) : -1;
+  // Shift type is the first column after the date that isn't the day-label or department column.
+  let typeCol = 1;
+  while (typeCol === dayCol || typeCol === deptCol) typeCol++;
   const dates: ParsedShiftDate[] = [];
 
   for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
@@ -169,7 +203,8 @@ export function parseCsvFile(content: string, defaultShiftTypeId: string): Parse
     const date = parseCsvDate(parts[0]);
     if (!date) continue;
     const dayInfo = dayCol >= 0 ? classifyDayLabel(parts[dayCol], date) : null;
-    dates.push(makeParsedDate(date, parts[typeCol] || defaultShiftTypeId, dayInfo));
+    const dept = deptCol >= 0 ? cellText(parts[deptCol]) : "";
+    dates.push(makeParsedDate(date, parts[typeCol] || defaultShiftTypeId, dayInfo, dept));
   }
 
   return dates.sort((a, b) => a.date.localeCompare(b.date));

@@ -291,4 +291,13 @@ describe("getSortedWorkers", () => {
     assert.equal(w.availability_source, "worker");
     assert.equal(w.assigned_this_quarter, false);
   });
+  it("returns the shift quarter's constraints only, never the legacy notes field", () => {
+    addWorker("1");
+    db.prepare("UPDATE Worker SET notes = 'ישן' WHERE worker_id = '1'").run();
+    db.prepare("INSERT INTO WorkerQuarterNote (worker_id, quarter_id, notes) VALUES ('1','2026-Q3','רבעון 3'),('1','2026-Q2','רבעון 2')").run();
+    const w = getSortedWorkers("S1").find((x) => x.worker_id === "1")!;
+    assert.equal("notes" in w, false);
+    assert.equal(w.quarter_notes, "רבעון 3");
+    assert.equal(getSortedWorkers("S1").find((x) => x.worker_id === "admin")!.quarter_notes, null);
+  });
 });

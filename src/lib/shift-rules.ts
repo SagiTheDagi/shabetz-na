@@ -214,7 +214,8 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
   team: string | null;
   phone: string | null;
   standing_constraints: string | null;
-  notes: string | null;
+  /** The worker's constraints for this shift's quarter (WorkerQuarterNote, "אילוצים לרבעון"). */
+  quarter_notes: string | null;
   release_date: string | null;
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
@@ -284,6 +285,13 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     }[];
     for (const r of rows) partnerIds.add(r.worker_id);
   }
+  const quarterNotes = new Map(
+    (
+      db
+        .prepare("SELECT worker_id, notes FROM WorkerQuarterNote WHERE quarter_id = ?")
+        .all(shiftDate.quarter_id) as { worker_id: string; notes: string }[]
+    ).map((r) => [r.worker_id, r.notes])
+  );
 
   const results = workers.map((worker) => {
     const warnings = getWorkerWarnings(worker.worker_id, shiftDateId, role);
@@ -362,7 +370,7 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       team: worker.team,
       phone: worker.phone,
       standing_constraints: worker.standing_constraints,
-      notes: worker.notes,
+      quarter_notes: quarterNotes.get(worker.worker_id) ?? null,
       release_date: worker.release_date,
       warnings,
       days_since_last_shift: daysSince,

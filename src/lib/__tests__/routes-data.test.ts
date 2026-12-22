@@ -148,11 +148,11 @@ describe("/api/export", () => {
       INSERT INTO WorkerAvailability VALUES ('v','1','2026-Q1','2026-01-08','unavailable','admin','n');
       INSERT INTO RankShiftEligibility VALUES ('R1','GUARD',1)`);
   });
-  it("GET: 400 without quarter, 404 unknown, v4 payload otherwise", async () => {
+  it("GET: 400 without quarter, 404 unknown, v5 payload otherwise", async () => {
     assert.equal((await call(exp.GET, get())).status, 400);
     assert.equal((await call(exp.GET, get("quarter_id=NOPE"))).status, 404);
     const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
-    assert.equal(data.version, 4);
+    assert.equal(data.version, 5);
     assert.equal(data.assignments[0].is_forced, true);
     assert.equal(data.worker_availability[0].source, "admin");
     assert.equal(data.shift_dates.length, 1);
@@ -166,6 +166,22 @@ describe("/api/export", () => {
     assert.deepEqual(again.shift_dates, data.shift_dates);
     assert.deepEqual(again.worker_availability, data.worker_availability);
     assert.deepEqual(again.assignments.map((a: { worker_id: string; role: string }) => [a.worker_id, a.role]), [["1", "shift"]]);
+  });
+  it("quarter notes: exported, restored on import, and not wiped by re-importing the quarter row", async () => {
+    db.exec("INSERT INTO WorkerQuarterNote (worker_id,quarter_id,notes) VALUES ('1','2026-Q1','1-3/2')");
+    const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
+    assert.deepEqual(data.quarter_notes, [{ worker_id: "1", notes: "1-3/2" }]);
+    db.exec("UPDATE WorkerQuarterNote SET notes='changed'");
+    assert.equal((await call(exp.POST, json(data))).status, 200);
+    assert.equal((db.prepare("SELECT notes FROM WorkerQuarterNote").get() as { notes: string }).notes, "1-3/2");
+  });
+  it("quarter notes: a pre-v5 file (no quarter_notes) keeps the existing notes", async () => {
+    db.exec("INSERT INTO WorkerQuarterNote (worker_id,quarter_id,notes) VALUES ('1','2026-Q1','keep me')");
+    const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
+    delete data.quarter_notes;
+    data.version = 4;
+    assert.equal((await call(exp.POST, json(data))).status, 200);
+    assert.equal(count("WorkerQuarterNote", "notes='keep me'"), 1);
   });
   it("POST: invalid file -> 400", async () => {
     assert.equal((await call(exp.POST, json({}))).status, 400);
@@ -200,6 +216,28 @@ describe("/api/workers/import", () => {
     const res = await (await imp([w("1", { name: "new" }), w("2")])).json();
     assert.deepEqual([res.created, res.updated, res.archived, res.errors], [1, 1, 0, []]);
     assert.equal((db.prepare("SELECT name FROM Worker WHERE worker_id='1'").get() as { name: string }).name, "new");
+  });
+  it("notes column -> constraints of the given quarter; never the legacy Worker.notes", async () => {
+    db.exec(`INSERT INTO Worker (worker_id,name,rank_id,notes) VALUES ('1','a','R1','ישן')`);
+    const qn = (w: string) => (db.prepare("SELECT notes FROM WorkerQuarterNote WHERE worker_id=? AND quarter_id='2026-Q1'").get(w) as { notes: string } | undefined)?.notes;
+    const res = await (await call(wimport.POST, json({ quarter_id: "2026-Q1", workers: [w("1", { notes: " 1-3/2 " }), w("2", { notes: "5/3" }), w("3", { notes: "" })] }))).json();
+    assert.deepEqual([res.quarter_id, res.quarter_notes, res.notes_skipped], ["2026-Q1", 2, 0]);
+    assert.equal(qn("1"), "1-3/2");
+    assert.equal(qn("2"), "5/3"); // new worker: row exists before its note (FK)
+    assert.equal(qn("3"), undefined);
+    assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='1'").get() as { notes: string }).notes, "ישן");
+    assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='2'").get() as { notes: string | null }).notes, null);
+    // an empty cell keeps the quarter's existing constraints; a new value replaces them
+    await call(wimport.POST, json({ quarter_id: "2026-Q1", workers: [w("1", { notes: null }), w("2", { notes: "חדש" }), w("3")] }));
+    assert.deepEqual([qn("1"), qn("2")], ["1-3/2", "חדש"]);
+  });
+  it("notes without a quarter are skipped and counted; unknown quarter -> 404 (nothing imported)", async () => {
+    const res = await (await imp([w("1", { notes: "x" })])).json();
+    assert.deepEqual([res.quarter_notes, res.notes_skipped], [0, 1]);
+    assert.equal(count("WorkerQuarterNote"), 0);
+    assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='1'").get() as { notes: string | null }).notes, null);
+    assert.equal((await call(wimport.POST, json({ quarter_id: "2099-Q1", workers: [w("9")] }))).status, 404);
+    assert.equal(count("Worker", "worker_id='9'"), 0);
   });
   it("null fields don't wipe existing values (COALESCE)", async () => {
     db.exec("INSERT INTO Worker (worker_id,name,rank_id,notes,branch) VALUES ('1','old','R1','keep','B')");

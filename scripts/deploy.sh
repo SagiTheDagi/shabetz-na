@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deploy to the VPS: backup prod DB -> rsync source -> rebuild on VPS -> restart -> health check.
-# Usage: scripts/deploy.sh [--no-backup] [--migrate]
+# Usage: scripts/deploy.sh [--no-backup] [--migrate [--notes-quarter=2026-Q3]]
 #   --migrate  run scripts/migrate.ts against the prod DB (via the Dockerfile builder stage) before restart
+#   --notes-quarter=Q  with --migrate: move the old per-worker notes into quarter Q's constraints (one-time)
 set -euo pipefail
 
 SSH_KEY="${SSH_KEY:-/home/sagi/Documents/Open-Claw/ssh-key-2026-08-06.key}"
@@ -16,13 +17,20 @@ SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes "$HOST")
 
 BACKUP=1
 MIGRATE=0
+NOTES_QUARTER=""
 for arg in "$@"; do
   case "$arg" in
     --no-backup) BACKUP=0 ;;
     --migrate) MIGRATE=1 ;;
-    *) echo "unknown option: $arg" >&2; echo "usage: $0 [--no-backup] [--migrate]" >&2; exit 2 ;;
+    --notes-quarter=*) NOTES_QUARTER="${arg#*=}" ;;
+    *) echo "unknown option: $arg" >&2; echo "usage: $0 [--no-backup] [--migrate [--notes-quarter=2026-Q3]]" >&2; exit 2 ;;
   esac
 done
+# Goes into a remote shell command: allow only the quarter id format.
+if [[ -n "$NOTES_QUARTER" ]]; then
+  [[ "$NOTES_QUARTER" =~ ^[0-9]{4}-Q[1-4]$ ]] || { echo "bad --notes-quarter: $NOTES_QUARTER (expected e.g. 2026-Q3)" >&2; exit 2; }
+  (( MIGRATE )) || { echo "--notes-quarter needs --migrate" >&2; exit 2; }
+fi
 
 if (( BACKUP )); then
   echo "==> backup prod DB"
@@ -46,7 +54,7 @@ if (( MIGRATE )); then
   echo "==> migrate"
   # runner image has no tsx/src; use the builder stage. uid 1001 = nextjs in runner, keeps -wal/-shm ownership right.
   "${SSH[@]}" "cd $REMOTE_DIR && sudo docker build -q --target builder -t shabetzna-migrate . >/dev/null \
-    && sudo docker run --rm --user 1001:1001 -v $REMOTE_DATA_DIR:/data -e DATABASE_PATH=/data/shabetz.db \
+    && sudo docker run --rm --user 1001:1001 -v $REMOTE_DATA_DIR:/data -e DATABASE_PATH=/data/shabetz.db -e NOTES_QUARTER=$NOTES_QUARTER \
        shabetzna-migrate npx tsx scripts/migrate.ts"
 fi
 

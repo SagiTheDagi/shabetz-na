@@ -298,7 +298,6 @@ describe("form responses", () => {
     const rows = parseFormBuffer(buf("form-responses.xlsx"), false);
     assert.deepEqual(rows.map((r) => r.name), ["דני כהן", "לוי רונית", "יוסי ישראלי"]);
     assert.equal(rows[2].constraints, "שורה1\nשורה2");
-    assert.equal(rows[0].mode, "replace");
     assert.equal(rows[0].included, true);
     assert.deepEqual(rows.map((r) => r.id), [0, 1, 2]);
   });

@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { HEBREW_DAYS } from "@/lib/date-utils";
 import { EXPIRY_INCOMPLETE_MESSAGE, ExemptionExpiryInput, isExpiryIncomplete } from "@/components/exemption-expiry-input";
 import { ExemptionBadge } from "@/components/exemption-badge";
+import { useSelectedQuarter } from "@/lib/selected-quarter";
+import { useQuarterNote, quarterNoteSaveError } from "@/lib/use-quarter-note";
 
 export interface InspectorWorkerData {
   worker_id: string;
@@ -22,7 +24,6 @@ export interface InspectorWorkerData {
   branch: string | null;
   team: string | null;
   phone: string | null;
-  notes: string | null;
   standing_constraints: string | null;
   in_whatsapp_group?: number;
   is_archived?: number;
@@ -117,11 +118,12 @@ export function InspectorPanel({
   const [editedPhone, setEditedPhone] = useState(worker?.phone ?? "");
   const [editedBranch, setEditedBranch] = useState(worker?.branch ?? "");
   const [editedTeam, setEditedTeam] = useState(worker?.team ?? "");
-  const [editedNotes, setEditedNotes] = useState(worker?.notes ?? "");
   const [editedConstraints, setEditedConstraints] = useState(worker?.standing_constraints ?? "");
   const [editedExempt, setEditedExempt] = useState(worker?.is_exempt === 1);
   const [editedExemptReason, setEditedExemptReason] = useState(worker?.exemption_reason ?? "");
   const [editedExemptExpiry, setEditedExemptExpiry] = useState(worker?.exemption_expires_at ?? "");
+  const quarterId = useSelectedQuarter();
+  const quarterNote = useQuarterNote(worker?.worker_id, quarterId);
   const [editedWhatsapp, setEditedWhatsapp] = useState(worker?.in_whatsapp_group === 1);
   const [editedAllocation, setEditedAllocation] = useState(worker?.receives_shift_allocation === 1);
   const [saving, setSaving] = useState(false);
@@ -134,7 +136,6 @@ export function InspectorPanel({
       setEditedPhone(worker.phone ?? "");
       setEditedBranch(worker.branch ?? "");
       setEditedTeam(worker.team ?? "");
-      setEditedNotes(worker.notes ?? "");
       setEditedConstraints(worker.standing_constraints ?? "");
       setEditedExempt(worker.is_exempt === 1);
       setEditedExemptReason(worker.exemption_reason ?? "");
@@ -144,13 +145,12 @@ export function InspectorPanel({
     }
   }
 
-  const hasChanges =
+  const workerChanged =
     !!worker &&
     editable &&
     (editedPhone !== (worker.phone ?? "") ||
       editedBranch !== (worker.branch ?? "") ||
       editedTeam !== (worker.team ?? "") ||
-      editedNotes !== (worker.notes ?? "") ||
       editedConstraints !== (worker.standing_constraints ?? "") ||
       editedExempt !== (worker.is_exempt === 1) ||
       // Reason/expiry only count while exempt; un-exempting clears them server-side.
@@ -159,6 +159,7 @@ export function InspectorPanel({
           editedExemptExpiry !== (worker.exemption_expires_at ?? ""))) ||
       editedWhatsapp !== (worker.in_whatsapp_group === 1) ||
       editedAllocation !== (worker.receives_shift_allocation === 1));
+  const hasChanges = workerChanged || (editable && quarterNote.changed);
 
   function handleExemptToggle(on: boolean) {
     // A new exemption starts blank, not with the reason/expiry of one already cancelled and saved.
@@ -176,51 +177,59 @@ export function InspectorPanel({
       return;
     }
     setSaving(true);
-    
-    try {
-      const res = await fetch(`/api/workers/${worker.worker_id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: editedPhone || null,
-          branch: editedBranch || null,
-          team: editedTeam || null,
-          notes: editedNotes || null,
-          standing_constraints: editedConstraints || null,
-          is_exempt: editedExempt,
-          exemption_reason: editedExempt ? editedExemptReason : null,
-          // Sent only while exempt; un-exempting clears it server-side.
-          ...(editedExempt ? { exemption_expires_at: editedExemptExpiry || null } : {}),
-          in_whatsapp_group: editedWhatsapp,
-          receives_shift_allocation: editedAllocation,
-        }),
-      });
 
-      if (res.ok) {
-        toast.success("פרטי העובד נשמרו");
-        // Notify parent of update
-        if (onWorkerUpdate) {
-          onWorkerUpdate({
-            ...worker,
-            phone: editedPhone || null,
-            branch: editedBranch || null,
-            team: editedTeam || null,
-            notes: editedNotes || null,
-            standing_constraints: editedConstraints || null,
-            is_exempt: editedExempt ? 1 : 0,
-            exemption_reason: editedExempt ? editedExemptReason : null,
-            exemption_expires_at: editedExempt ? editedExemptExpiry || null : null,
-            in_whatsapp_group: editedWhatsapp ? 1 : 0,
-            receives_shift_allocation: editedAllocation ? 1 : 0,
-          });
-        }
-      } else {
-        const err = await res.json();
-        toast.error(err.error || "שגיאה בשמירה");
-      }
+    try {
+      // Worker fields first; the quarter note (a separate row) only after they
+      // succeed, so a rejected PATCH never leaves a half-saved form behind.
+      if (workerChanged && !(await saveWorkerFields())) return;
+      const err = await quarterNote.saveEdit();
+      if (err) return toast.error(quarterNoteSaveError(err, workerChanged));
+      toast.success(workerChanged ? "פרטי העובד נשמרו" : "האילוצים לרבעון נשמרו");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function saveWorkerFields(): Promise<boolean> {
+    if (!worker) return false;
+    const res = await fetch(`/api/workers/${worker.worker_id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: editedPhone || null,
+        branch: editedBranch || null,
+        team: editedTeam || null,
+        standing_constraints: editedConstraints || null,
+        is_exempt: editedExempt,
+        exemption_reason: editedExempt ? editedExemptReason : null,
+        // Sent only while exempt; un-exempting clears it server-side.
+        ...(editedExempt ? { exemption_expires_at: editedExemptExpiry || null } : {}),
+        in_whatsapp_group: editedWhatsapp,
+        receives_shift_allocation: editedAllocation,
+      }),
+    });
+
+    if (res.ok) {
+      // Notify parent of update
+      if (onWorkerUpdate) {
+        onWorkerUpdate({
+          ...worker,
+          phone: editedPhone || null,
+          branch: editedBranch || null,
+          team: editedTeam || null,
+          standing_constraints: editedConstraints || null,
+          is_exempt: editedExempt ? 1 : 0,
+          exemption_reason: editedExempt ? editedExemptReason : null,
+          exemption_expires_at: editedExempt ? editedExemptExpiry || null : null,
+          in_whatsapp_group: editedWhatsapp ? 1 : 0,
+          receives_shift_allocation: editedAllocation ? 1 : 0,
+        });
+      }
+      return true;
+    }
+    const err = await res.json().catch(() => null);
+    toast.error(err?.error || "שגיאה בשמירה");
+    return false;
   }
 
   async function handleArchive() {
@@ -459,22 +468,27 @@ export function InspectorPanel({
             )}
           </div>
 
-          {/* Notes */}
+          {/* Quarter constraints (stored in WorkerQuarterNote) */}
           <div className="space-y-2">
             <label className="text-[11px] font-medium uppercase tracking-wide nocturne-text-muted flex items-center gap-1.5">
               <FileText className="h-3.5 w-3.5" />
-              הערות
+              {quarterId ? `אילוצים לרבעון ${quarterId}` : "אילוצים לרבעון"}
             </label>
-            {editable ? (
+            {!quarterId ? (
+              <div className="px-3 py-2 rounded-lg bg-white/[0.02] border border-white/5 text-[13px] nocturne-text-muted">
+                לא נבחר רבעון
+              </div>
+            ) : editable ? (
               <textarea
-                value={editedNotes}
-                onChange={(e) => setEditedNotes(e.target.value)}
-                placeholder="הערות נוספות..."
-                className="w-full px-3 py-2 rounded-lg bg-white/[0.02] border border-white/10 text-[13px] resize-none h-20 focus:outline-none focus:border-white/20"
+                value={quarterNote.value}
+                onChange={(e) => quarterNote.setValue(e.target.value)}
+                disabled={quarterNote.note === null}
+                placeholder={quarterNote.error ?? (quarterNote.note === null ? "טוען..." : "למשל: 1-3/7, 22-30/7...")}
+                className="w-full px-3 py-2 rounded-lg bg-white/[0.02] border border-white/10 text-[13px] resize-none h-20 focus:outline-none focus:border-white/20 disabled:opacity-50"
               />
-            ) : worker.notes ? (
-              <p className="text-[13px] p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                {worker.notes}
+            ) : quarterNote.note ? (
+              <p className="text-[13px] p-3 rounded-lg bg-white/[0.02] border border-white/5 whitespace-pre-line">
+                {quarterNote.note}
               </p>
             ) : (
               <div className="px-3 py-2 rounded-lg bg-white/[0.02] border border-white/5 text-[13px] nocturne-text-muted">

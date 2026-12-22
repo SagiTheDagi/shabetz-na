@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { applyInsightsSchema } from "../src/lib/insights/views";
+import { moveLegacyNotesToQuarter, countLegacyNotes } from "../src/lib/legacy-notes";
 
 const dbPath =
   process.env.DATABASE_PATH ||
@@ -150,6 +151,41 @@ for (const sql of [
     console.log(`Column added: ${sql}`);
   } catch {
     // column already exists
+  }
+}
+
+// Per-quarter worker notes. Worker.notes stays as the permanent notes field.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS WorkerQuarterNote (
+    worker_id TEXT NOT NULL REFERENCES Worker(worker_id) ON DELETE CASCADE,
+    quarter_id TEXT NOT NULL REFERENCES Quarter(quarter_id) ON DELETE CASCADE,
+    notes TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (worker_id, quarter_id)
+  );
+`);
+
+// Legacy Worker.notes held "this quarter's" constraints with no quarter attached.
+// Move them into one quarter's constraints when asked:
+//   NOTES_QUARTER=2026-Q3 npm run db:migrate     (or --notes-quarter=2026-Q3)
+const notesQuarter =
+  process.argv.find((a) => a.startsWith("--notes-quarter="))?.split("=")[1] ||
+  process.env.NOTES_QUARTER;
+if (notesQuarter) {
+  const result = moveLegacyNotesToQuarter(db, notesQuarter);
+  if ("error" in result) {
+    console.error(`Legacy notes NOT moved: ${result.error}`);
+    db.close();
+    process.exit(1);
+  }
+  console.log(`Legacy notes: moved ${result.moved} workers' notes into ${notesQuarter} constraints.`);
+} else {
+  const left = countLegacyNotes(db);
+  if (left > 0) {
+    console.warn(
+      `WARNING: ${left} workers still have text in the old notes field, which the UI no longer shows. ` +
+        "Re-run with NOTES_QUARTER=<quarter_id> (e.g. 2026-Q3) to move it into that quarter's constraints."
+    );
   }
 }
 

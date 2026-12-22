@@ -10,6 +10,8 @@ import { EXPIRY_INCOMPLETE_MESSAGE, ExemptionExpiryInput, isExpiryIncomplete } f
 import { ExemptionBadge } from "@/components/exemption-badge";
 import type { PublicWorker } from "@/lib/public-worker";
 import type { Rank, WorkerWithRank } from "@/lib/types";
+import { useSelectedQuarter } from "@/lib/selected-quarter";
+import { useQuarterNote, quarterNoteSaveError } from "@/lib/use-quarter-note";
 
 type WorkerRow = PublicWorker<WorkerWithRank>;
 
@@ -27,7 +29,6 @@ interface Form {
   exemption_expires_at: string;
   is_admin: boolean;
   standing_constraints: string;
-  notes: string;
   in_whatsapp_group: boolean;
   is_archived: boolean;
   password: string;
@@ -47,7 +48,6 @@ function toForm(w: WorkerRow): Form {
     exemption_expires_at: w.exemption_expires_at ?? "",
     is_admin: w.is_admin === 1,
     standing_constraints: w.standing_constraints ?? "",
-    notes: w.notes ?? "",
     in_whatsapp_group: w.in_whatsapp_group === 1,
     is_archived: w.is_archived === 1,
     password: "",
@@ -95,6 +95,8 @@ export default function WorkerDetailPage() {
   const [saving, setSaving] = useState(false);
   const [missing, setMissing] = useState(false);
   const expiryRef = useRef<HTMLInputElement>(null);
+  const quarterId = useSelectedQuarter();
+  const quarterNote = useQuarterNote(worker?.worker_id ?? null, quarterId);
 
   useEffect(() => {
     const id = decodeURIComponent(workerId);
@@ -127,7 +129,8 @@ export default function WorkerDetailPage() {
   if (!worker || !form) return <LoadingState />;
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
-  const dirty = JSON.stringify(form) !== JSON.stringify(toForm(worker));
+  const workerDirty = JSON.stringify(form) !== JSON.stringify(toForm(worker));
+  const dirty = workerDirty || quarterNote.changed;
   const hint = releaseHint(form.release_date);
 
   /** Archive/restore only: unsaved edits stay in the form, so an unfinished field can't block it. */
@@ -156,6 +159,26 @@ export default function WorkerDetailPage() {
     if (f.is_exempt && !f.exemption_reason.trim()) return toast.error("יש להזין סיבת פטור");
     if (f.is_exempt && isExpiryIncomplete(expiryRef.current)) return toast.error(EXPIRY_INCOMPLETE_MESSAGE);
     setSaving(true);
+    // Worker fields first; the quarter note (a separate row) only after they
+    // succeed, so a rejected PATCH never leaves a half-saved form behind.
+    // Skip the PATCH when only the quarter note changed.
+    if (workerDirty) {
+      if (!(await saveWorker(f))) {
+        setSaving(false);
+        return;
+      }
+    }
+    const err = await quarterNote.saveEdit();
+    if (err) {
+      setSaving(false);
+      return toast.error(quarterNoteSaveError(err, workerDirty));
+    }
+    setSaving(false);
+    toast.success("נשמר");
+  }
+
+  async function saveWorker(f: Form): Promise<boolean> {
+    if (!worker) return false;
     const res = await fetch(`/api/workers/${encodeURIComponent(worker.worker_id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -173,16 +196,15 @@ export default function WorkerDetailPage() {
         ...(f.is_exempt ? { exemption_expires_at: f.exemption_expires_at || null } : {}),
         is_admin: f.is_admin,
         standing_constraints: f.standing_constraints || null,
-        notes: f.notes || null,
         in_whatsapp_group: f.in_whatsapp_group,
         is_archived: f.is_archived,
         ...(f.password ? { password: f.password } : {}),
       }),
     });
-    setSaving(false);
     if (!res.ok) {
       const err = await res.json().catch(() => null);
-      return toast.error(err?.error ?? "שמירה נכשלה");
+      toast.error(err?.error ?? "שמירה נכשלה");
+      return false;
     }
     const rank_name = ranks.find((r) => r.rank_id === f.rank_id)?.name ?? worker.rank_name;
     const next = {
@@ -201,14 +223,13 @@ export default function WorkerDetailPage() {
       is_admin: f.is_admin ? 1 : 0,
       has_password: !!f.password || worker.has_password,
       standing_constraints: f.standing_constraints || null,
-      notes: f.notes || null,
       in_whatsapp_group: f.in_whatsapp_group ? 1 : 0,
       is_archived: f.is_archived ? 1 : 0,
       updated_at: new Date().toISOString().replace("T", " ").slice(0, 19),
     } as WorkerRow;
     setWorker(next);
     setForm(toForm(next));
-    toast.success("נשמר");
+    return true;
   }
 
   const wa = form.in_whatsapp_group;
@@ -330,8 +351,15 @@ export default function WorkerDetailPage() {
         <Field label="אילוצים קבועים">
           <textarea rows={2} className={`${inputCls} py-2`} value={form.standing_constraints} onChange={(e) => set("standing_constraints", e.target.value)} />
         </Field>
-        <Field label="הערות">
-          <textarea rows={2} className={`${inputCls} py-2`} value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+        <Field label={quarterId ? `אילוצים לרבעון ${quarterId}` : "אילוצים לרבעון (לא נבחר רבעון)"}>
+          <textarea
+            rows={2}
+            className={`${inputCls} py-2 disabled:opacity-50`}
+            value={quarterNote.value}
+            disabled={!quarterId || quarterNote.note === null}
+            placeholder={quarterNote.error ?? (quarterNote.note === null && quarterId ? "טוען..." : undefined)}
+            onChange={(e) => quarterNote.setValue(e.target.value)}
+          />
         </Field>
 
         <Section>גישה</Section>

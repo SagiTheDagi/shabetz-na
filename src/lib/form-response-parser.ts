@@ -7,7 +7,6 @@ export interface ParsedFormRow {
   branch: string;
   constraints: string;
   workerId: string;
-  mode: "append" | "replace";
   included: boolean;
 }
 
@@ -42,7 +41,6 @@ export function parseFormBuffer(buffer: ArrayBuffer, isCsv: boolean): ParsedForm
       branch: String(r[2] ?? "").trim(),
       constraints: String(r[3] ?? "").trim(),
       workerId: "",
-      mode: "replace" as const,
       included: true,
     }));
 }

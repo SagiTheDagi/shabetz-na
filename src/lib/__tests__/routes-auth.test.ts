@@ -15,6 +15,7 @@ import * as justice from "../../app/api/justice-chart/route";
 import * as quarters from "../../app/api/quarters/route";
 import * as workers from "../../app/api/workers/route";
 import * as worker from "../../app/api/workers/[workerId]/route";
+import * as qnotes from "../../app/api/workers/quarter-notes/route";
 
 let db: Database.Database;
 beforeEach(() => {
@@ -227,6 +228,44 @@ describe("/api/workers", () => {
     assert.equal(count("Worker"), 3);
     assert.equal((db.prepare("SELECT is_archived a FROM Worker WHERE worker_id='2'").get() as { a: number }).a, 1);
     assert.equal((await call(worker.DELETE, get(), p("404"))).status, 404);
+  });
+});
+
+describe("/api/workers/quarter-notes", () => {
+  const put = (b: object) => call(qnotes.PUT, json(b, "PUT"));
+  it("upserts per quarter, empty deletes, GET filters by quarter/worker", async () => {
+    db.exec("INSERT INTO Quarter VALUES ('2026-Q2','2026-04-01','2026-06-30','draft',datetime('now'))");
+    assert.equal((await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "a" }, { worker_id: "2", notes: "b" }] })).status, 200);
+    await put({ quarter_id: "2026-Q2", notes: [{ worker_id: "1", notes: "q2" }] });
+    await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: " a2 " }] });
+    const q1 = await (await call(qnotes.GET, get("quarter_id=2026-Q1"))).json();
+    assert.deepEqual(q1.map((r: { worker_id: string; notes: string }) => [r.worker_id, r.notes]).sort(), [["1", "a2"], ["2", "b"]]);
+    const one = await (await call(qnotes.GET, get("quarter_id=2026-Q2&worker_id=1"))).json();
+    assert.equal(one[0].notes, "q2");
+    const del = await (await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "2", notes: "" }] })).json();
+    assert.equal(del.deleted, 1);
+    assert.equal((db.prepare("SELECT COUNT(*) c FROM WorkerQuarterNote WHERE quarter_id='2026-Q1'").get() as { c: number }).c, 1);
+    assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='1'").get() as { notes: string | null }).notes, null);
+  });
+  it("400 no quarter / empty list, 404 unknown quarter or worker (nothing written)", async () => {
+    assert.equal((await call(qnotes.GET, get(""))).status, 400);
+    assert.equal((await put({ notes: [{ worker_id: "1", notes: "x" }] })).status, 400);
+    assert.equal((await put({ quarter_id: "2026-Q1", notes: [] })).status, 400);
+    assert.equal((await put({ quarter_id: "NOPE", notes: [{ worker_id: "1", notes: "x" }] })).status, 404);
+    assert.equal((await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "x" }, { worker_id: "404", notes: "y" }] })).status, 404);
+    assert.equal(count("WorkerQuarterNote"), 0);
+  });
+  it("400 on a duplicate worker in one batch, or a note over 5000 chars (nothing written)", async () => {
+    const dup = await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "a" }, { worker_id: "1", notes: "" }] });
+    assert.equal(dup.status, 400);
+    assert.match((await dup.json()).error, /1/);
+    assert.equal((await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "x".repeat(5001) }] })).status, 400);
+    assert.equal(count("WorkerQuarterNote"), 0);
+  });
+  it("deleting the quarter cascades its notes", async () => {
+    await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "a" }] });
+    db.exec("DELETE FROM ShiftDate WHERE quarter_id='2026-Q1'; DELETE FROM Quarter WHERE quarter_id='2026-Q1'");
+    assert.equal(count("WorkerQuarterNote"), 0);
   });
 });
 

@@ -76,7 +76,7 @@ interface WorkerSuggestion {
   team: string | null;
   phone: string | null;
   standing_constraints: string | null;
-  notes: string | null;
+  quarter_notes: string | null;
   release_date: string | null;
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
@@ -253,7 +253,15 @@ function WorkerCard({
           )}
         </div>
 
-        {/* Row 3: standing constraints (if any) */}
+        {/* Row 3: this quarter's constraints (if any) */}
+        {worker.quarter_notes && (
+          <div className="mt-1 pt-1 border-t border-white/5 text-[10px] nocturne-text-muted truncate">
+            <span className="text-sky-400/70">לרבעון:</span>{" "}
+            {worker.quarter_notes}
+          </div>
+        )}
+
+        {/* Row 4: standing constraints (if any) */}
         {worker.standing_constraints && (
           <div className="mt-1 pt-1 border-t border-white/5 text-[10px] nocturne-text-muted truncate">
             <span className="text-purple-400/70">אילוצים:</span>{" "}

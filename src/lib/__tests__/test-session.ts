@@ -9,8 +9,10 @@ import { mock } from "node:test";
 
 let token: string | undefined;
 
+// `namedExports` (not `exports`): Node 22 silently ignores unknown options and
+// would mock the module as empty.
 mock.module("next/headers", {
-  exports: {
+  namedExports: {
     cookies: async () => ({
       get: () => (token ? { value: token } : undefined),
       set: (_n: string, v: string) => { token = v; },

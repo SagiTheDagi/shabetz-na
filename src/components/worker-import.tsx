@@ -25,7 +25,8 @@ interface ParsedWorker {
 
 // ── component ─────────────────────────────────────────────────
 
-export function WorkerImport() {
+/** `quarterId`: the navbar quarter; the file's notes column becomes its constraints. */
+export function WorkerImport({ quarterId }: { quarterId: string | null }) {
   const [ranks, setRanks] = useState<Rank[]>([]);
   const [rawWorkers, setRawWorkers] = useState<RawWorker[]>([]);
   const [rankMappings, setRankMappings] = useState<Record<string, string>>({}); // file_rank → rank_id
@@ -88,7 +89,7 @@ export function WorkerImport() {
     const res = await fetch("/api/workers/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ workers: parsed }),
+      body: JSON.stringify({ workers: parsed, quarter_id: quarterId }),
     });
 
     const data = await res.json();
@@ -100,8 +101,10 @@ export function WorkerImport() {
       const parts = [`יובאו ${data.created} חדשים, עודכנו ${data.updated}`];
       const totalArchived = (data.archived ?? 0) + (autoData.archived ?? 0);
       if (totalArchived > 0) parts.push(`הועברו לארכיון ${totalArchived}`);
+      if (data.quarter_notes > 0) parts.push(`אילוצים לרבעון ${data.quarter_id}: ${data.quarter_notes}`);
       toast.success(parts.join(" — "));
       if (data.errors?.length > 0) toast.warning(`${data.errors.length} שגיאות: ${data.errors[0]}`);
+      if (data.notes_skipped > 0) toast.warning(`${data.notes_skipped} הערות לא נשמרו: לא נבחר רבעון`);
       setParsed([]);
     } else {
       toast.error(data.error);
@@ -121,6 +124,13 @@ export function WorkerImport() {
         <code className="block bg-muted px-3 py-2 rounded text-xs font-mono">
           מספר_אישי, שם_פרטי, שם_משפחה, דרגה, כשירות, הערות
         </code>
+        <p>
+          {quarterId ? (
+            <>עמודת ההערות תישמר כ<strong>אילוצים לרבעון {quarterId}</strong> (תא ריק לא מוחק אילוץ קיים).</>
+          ) : (
+            <span className="text-amber-500">לא נבחר רבעון בסרגל העליון — עמודת ההערות לא תיובא.</span>
+          )}
+        </p>
         <p>
           דרגות במערכת:{" "}
           {ranks.map((r) => (

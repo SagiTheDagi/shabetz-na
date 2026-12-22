@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { todayIso } from "@/lib/exemption";
+import { prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
 
 interface WorkerRow {
   worker_id: string;
@@ -10,6 +11,7 @@ interface WorkerRow {
   exemption_reason: string | null;
   receives_shift_allocation: number;
   release_date: string | null;
+  /** The file's notes column = the worker's constraints for `quarter_id`. */
   notes: string | null;
   branch: string | null;
   team: string | null;
@@ -26,6 +28,14 @@ export async function POST(req: Request) {
 
   const db = getDb();
 
+  // Notes in the worker file are this quarter's constraints (אילוצים לרבעון).
+  // They go to WorkerQuarterNote for the quarter selected in the navbar; with
+  // no quarter they're skipped (never written to the legacy Worker.notes).
+  const quarterId = typeof body.quarter_id === "string" && body.quarter_id ? body.quarter_id : null;
+  if (quarterId && !quarterExists(db, quarterId)) {
+    return NextResponse.json({ error: "רבעון לא נמצא" }, { status: 404 });
+  }
+
   const ranks = new Set(
     (db.prepare("SELECT rank_id FROM Rank").all() as { rank_id: string }[]).map(
       (r) => r.rank_id
@@ -33,8 +43,8 @@ export async function POST(req: Request) {
   );
 
   const insert = db.prepare(
-    `INSERT INTO Worker (worker_id, name, rank_id, is_admin, password_hash, is_exempt, exemption_reason, receives_shift_allocation, release_date, notes, branch, team, phone)
-     VALUES (?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO Worker (worker_id, name, rank_id, is_admin, password_hash, is_exempt, exemption_reason, receives_shift_allocation, release_date, branch, team, phone)
+     VALUES (?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   // COALESCE(?, col) keeps the existing value when the imported field is null,
@@ -58,13 +68,16 @@ export async function POST(req: Request) {
          ELSE exemption_expires_at END,
        receives_shift_allocation = COALESCE(?, receives_shift_allocation),
        release_date = COALESCE(?, release_date),
-       notes = COALESCE(?, notes),
        branch = COALESCE(?, branch),
        team = COALESCE(?, team),
        phone = COALESCE(?, phone),
        updated_at = datetime('now')
      WHERE worker_id = ?`
   );
+
+  const upsertQuarterNote = prepareQuarterNoteUpsert(db);
+  let quarterNotes = 0;
+  let notesSkipped = 0;
 
   const created: string[] = [];
   const updated: string[] = [];
@@ -102,7 +115,6 @@ export async function POST(req: Request) {
           todayIso(),            // exemption_expires_at CASE: past-expiry cutoff
           row.receives_shift_allocation ?? null,
           row.release_date ?? null,
-          row.notes ?? null,
           row.branch ?? null,
           row.team ?? null,
           row.phone ?? null,
@@ -121,12 +133,22 @@ export async function POST(req: Request) {
           row.exemption_reason ?? null,
           row.receives_shift_allocation ?? 1,
           row.release_date ?? null,
-          row.notes ?? null,
           row.branch ?? null,
           row.team ?? null,
           row.phone ?? null
         );
         created.push(row.worker_id);
+      }
+
+      // Same COALESCE rule as the worker fields: an empty cell keeps what's there.
+      const note = typeof row.notes === "string" ? row.notes.trim() : "";
+      if (note) {
+        if (quarterId) {
+          upsertQuarterNote.run(row.worker_id, quarterId, note);
+          quarterNotes++;
+        } else {
+          notesSkipped++;
+        }
       }
     }
 
@@ -147,5 +169,13 @@ export async function POST(req: Request) {
 
   run();
 
-  return NextResponse.json({ created: created.length, updated: updated.length, archived: archived.length, errors });
+  return NextResponse.json({
+    created: created.length,
+    updated: updated.length,
+    archived: archived.length,
+    errors,
+    quarter_id: quarterId,
+    quarter_notes: quarterNotes,
+    notes_skipped: notesSkipped,
+  });
 }

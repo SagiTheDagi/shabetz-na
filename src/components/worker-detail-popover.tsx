@@ -27,7 +27,8 @@ export interface WorkerDetailData {
   branch: string | null;
   team: string | null;
   phone: string | null;
-  notes: string | null;
+  /** Constraints the worker gave for the shift's quarter (אילוצים לרבעון). */
+  quarter_notes?: string | null;
   standing_constraints: string | null;
   days_since_last_shift: number | null;
   assigned_this_quarter: boolean;
@@ -186,12 +187,13 @@ export function WorkerDetailPopover({
             </div>
           )}
 
-          {worker.notes && (
-            <div className="pt-1 border-t">
-              <span className="text-muted-foreground">הערות: </span>
-              <span>{worker.notes}</span>
+          {worker.quarter_notes && (
+            <div className="pt-1 border-t whitespace-pre-line">
+              <span className="text-muted-foreground">אילוצים לרבעון: </span>
+              <span>{worker.quarter_notes}</span>
             </div>
           )}
+
         </div>
 
         {/* History summary (toggle) */}

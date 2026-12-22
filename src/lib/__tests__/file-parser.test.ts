@@ -49,7 +49,9 @@ test("output sorted by date", () => {
 
 test("date is timezone-independent (regression: toISOString shifted the day)", () => {
   const script = `
-    import { parseShiftFile } from "./src/lib/file-parser";
+    // tsx loads the file as CommonJS (no "type": "module"), so the named export may sit under default.
+    const m = await import("./src/lib/file-parser");
+    const parseShiftFile = m.parseShiftFile ?? m.default.parseShiftFile;
     const { dates } = parseShiftFile("05/01/2026\\n2026-01-05\\n01/03/2026", "A");
     console.log(JSON.stringify(dates.map(d => [d.date, d.display_date])));
   `;

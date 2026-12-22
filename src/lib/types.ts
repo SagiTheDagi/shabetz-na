@@ -34,6 +34,7 @@ export interface Worker {
   exemption_expires_at: string | null;
   receives_shift_allocation: number;
   standing_constraints: string | null;
+  /** Permanent notes (הערות קבועות). Per-quarter notes live in WorkerQuarterNote. */
   notes: string | null;
   release_date: string | null;
   is_archived: number;
@@ -42,6 +43,13 @@ export interface Worker {
   phone: string | null;
   in_whatsapp_group: number; // SQLite boolean: 0 or 1
   created_at: string;
+  updated_at: string;
+}
+
+export interface WorkerQuarterNote {
+  worker_id: string;
+  quarter_id: string;
+  notes: string;
   updated_at: string;
 }
 
@@ -177,6 +185,8 @@ export interface ExportData {
     source?: AvailabilitySource;
     note?: string | null;
   }[];
+  /** אילוצים לרבעון (WorkerQuarterNote). Absent in exports from before v5. */
+  quarter_notes?: { worker_id: string; notes: string }[];
 }
 
 export interface JusticeChartEntry {

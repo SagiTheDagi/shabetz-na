@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { v4 as uuid } from "uuid";
 import type { ExportData } from "@/lib/types";
+import { prepareQuarterNoteUpsert } from "@/lib/quarter-notes";
 
 export async function GET(req: NextRequest) {
   const quarterId = req.nextUrl.searchParams.get("quarter_id");
@@ -39,8 +40,12 @@ export async function GET(req: NextRequest) {
     )
     .all(quarterId);
 
+  const quarter_notes = db
+    .prepare("SELECT worker_id, notes FROM WorkerQuarterNote WHERE quarter_id = ? ORDER BY worker_id")
+    .all(quarterId);
+
   const exportData: ExportData = {
-    version: 4,
+    version: 5,
     exported_at: new Date().toISOString(),
     ranks: ranks as ExportData["ranks"],
     shift_types: shift_types as ExportData["shift_types"],
@@ -53,6 +58,7 @@ export async function GET(req: NextRequest) {
       role: a.role ?? "shift",
     })),
     worker_availability: worker_availability as ExportData["worker_availability"],
+    quarter_notes: quarter_notes as NonNullable<ExportData["quarter_notes"]>,
   };
 
   return NextResponse.json(exportData);
@@ -70,9 +76,13 @@ export async function POST(req: Request) {
   const importAll = db.transaction(() => {
     const q = data.quarter;
 
+    // Not INSERT OR REPLACE: that deletes the Quarter row first, and the
+    // ON DELETE CASCADE wipes every table hanging off it (e.g. WorkerQuarterNote).
     db.prepare(
-      `INSERT OR REPLACE INTO Quarter (quarter_id, start_date, end_date, status)
-       VALUES (?, ?, ?, ?)`
+      `INSERT INTO Quarter (quarter_id, start_date, end_date, status)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(quarter_id) DO UPDATE SET
+         start_date = excluded.start_date, end_date = excluded.end_date, status = excluded.status`
     ).run(q.quarter_id, q.start_date, q.end_date, q.status);
 
     db.prepare(
@@ -119,6 +129,16 @@ export async function POST(req: Request) {
         av.source ?? "worker",
         av.note ?? null
       );
+    }
+
+    // Files before v5 carry no quarter notes: keep the ones already here.
+    if (Array.isArray(data.quarter_notes)) {
+      db.prepare("DELETE FROM WorkerQuarterNote WHERE quarter_id = ?").run(q.quarter_id);
+      const upsertNote = prepareQuarterNoteUpsert(db);
+      for (const n of data.quarter_notes) {
+        const text = typeof n.notes === "string" ? n.notes.trim() : "";
+        if (text) upsertNote.run(n.worker_id, q.quarter_id, text);
+      }
     }
   });
 

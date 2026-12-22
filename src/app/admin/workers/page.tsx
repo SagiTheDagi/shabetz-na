@@ -6,6 +6,7 @@ import { Search, MessageCircle, AlertTriangle, Check, X, ChevronDown } from "luc
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PotentialExport } from "@/components/potential-export";
+import { useSelectedQuarter } from "@/lib/selected-quarter";
 import { WorkerImport } from "@/components/worker-import";
 import { useIsMobile } from "@/lib/use-media";
 import {
@@ -60,6 +61,7 @@ function WorkersPageContent() {
   const [loading, setLoading] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const selectedQuarter = useSelectedQuarter();
   
   // Filters (URL-synced, shared with mobile)
   const filterApi = useWorkersUrlState();
@@ -439,9 +441,14 @@ function WorkersPageContent() {
       >
         <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto" dir="rtl">
           <DialogHeader>
-            <DialogTitle>ייבוא עובדים מקובץ</DialogTitle>
+            <DialogTitle>
+              ייבוא עובדים מקובץ
+              {selectedQuarter && (
+                <span className="font-normal text-muted-foreground"> · אילוצים לרבעון {selectedQuarter}</span>
+              )}
+            </DialogTitle>
           </DialogHeader>
-          <WorkerImport />
+          <WorkerImport quarterId={selectedQuarter} />
         </DialogContent>
       </Dialog>
 

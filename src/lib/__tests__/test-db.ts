@@ -25,6 +25,9 @@ const SCHEMA = `
     in_whatsapp_group INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE Quarter (quarter_id TEXT PRIMARY KEY, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'draft', created_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE WorkerQuarterNote (worker_id TEXT NOT NULL REFERENCES Worker(worker_id) ON DELETE CASCADE,
+    quarter_id TEXT NOT NULL REFERENCES Quarter(quarter_id) ON DELETE CASCADE, notes TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (worker_id, quarter_id));
   CREATE TABLE ShiftDate (shift_date_id TEXT PRIMARY KEY, quarter_id TEXT NOT NULL REFERENCES Quarter(quarter_id) ON DELETE CASCADE,
     date TEXT NOT NULL, shift_type_id TEXT NOT NULL REFERENCES ShiftType(shift_type_id), is_weekend INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE WorkerAvailability (availability_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES Worker(worker_id) ON DELETE CASCADE,
@@ -47,7 +50,7 @@ const SCHEMA = `
 
 const TABLES = [
   "SavedInsight", "InsightUsage",
-  "JusticeChart",   "ShiftHistory", "ShiftAssignment", "WorkerAvailability", "ShiftDate", "Quarter",
+  "JusticeChart", "WorkerQuarterNote", "ShiftHistory", "ShiftAssignment", "WorkerAvailability", "ShiftDate", "Quarter",
   "Worker", "RankShiftEligibility", "ShiftType", "Rank",
 ];
 

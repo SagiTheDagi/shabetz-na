@@ -610,3 +610,28 @@ describe("edge cases", () => {
     assert.equal(parsed.blocks[0].polarityDetected, false);
   });
 });
+
+describe("full dates with a year (D.M.YY) on several lines", () => {
+  const Q1 = { start_date: "2027-01-01", end_date: "2027-03-31" };
+
+  it("doesn't mistake the day for a list marker", () => {
+    const parsed = parseConstraints("21.01.27\n05.02.27 חתונה\n10.3.2027", Q1);
+    assert.deepEqual(parsed.allDates, ["2027-01-21", "2027-02-05", "2027-03-10"]);
+    assert.deepEqual(parsed.leftover, []);
+  });
+
+  it("reads ranges with a year", () => {
+    const parsed = parseConstraints("21.01.27-23.01.27\n05.02.27", Q1);
+    assert.deepEqual(parsed.allDates, ["2027-01-21", "2027-01-22", "2027-01-23", "2027-02-05"]);
+  });
+
+  it("still strips real markers in front of full dates", () => {
+    const parsed = parseConstraints("1. 21.01.27\n2.05.02.27\n3. 10.03.27", Q1);
+    assert.deepEqual(parsed.allDates, ["2027-01-21", "2027-02-05", "2027-03-10"]);
+  });
+
+  it("keeps a full date intact when it sits between confirmed markers", () => {
+    const parsed = parseConstraints("1. 6.2\n5.01.27\n8. 7.3", Q1);
+    assert.deepEqual(parsed.allDates, ["2027-01-05", "2027-02-06", "2027-03-07"]);
+  });
+});

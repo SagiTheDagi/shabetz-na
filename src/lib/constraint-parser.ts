@@ -202,12 +202,24 @@ const RECURRING_CONTEXT = /ימי|ימים|כל\s+יום/;
  * confirmed after it) must never be trusted, or a genuine long trailing
  * range (e.g. "21.8-13.10") would get its leading day mistaken for a marker
  * with nothing to cap how large a "marker" it's allowed to be.
+ *
+ * Neither pass touches a line that opens with a full D.M.Y date ("21.01.27"):
+ * a third number above 12 can't be a month, so it is a year and the leading
+ * number is the day, not a marker.
  */
 function stripListMarkers(lines: string[]): string[] {
   const TRIPLE_RE = /^(\d{1,2})\.\s*(\d{1,2}\.\d{1,2})(?!\d)/;
   const ANY_MARKER_RE = /^(\d{1,2})\.\s*(?=\d)/;
 
-  const confirmed: (number | null)[] = lines.map((line) => {
+  const FULL_DATE_RE = /^\d{1,2}\.\s*\d{1,2}\.\s*(\d{4}|\d{2})(?!\d)/;
+
+  const startsWithFullDate = lines.map((line) => {
+    const m = line.trimStart().match(FULL_DATE_RE);
+    return m !== null && Number(m[1]) > 12;
+  });
+
+  const confirmed: (number | null)[] = lines.map((line, i) => {
+    if (startsWithFullDate[i]) return null;
     const m = line.trimStart().match(TRIPLE_RE);
     return m ? Number(m[1]) : null;
   });
@@ -215,6 +227,7 @@ function stripListMarkers(lines: string[]): string[] {
   if (confirmed.filter((n) => n !== null).length < 2) return lines;
 
   return lines.map((line, i) => {
+    if (startsWithFullDate[i]) return line;
     const trimmed = line.trimStart();
 
     if (confirmed[i] !== null) {

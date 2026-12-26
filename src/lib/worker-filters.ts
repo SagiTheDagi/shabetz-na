@@ -1,3 +1,5 @@
+import { isExemptOn, todayIso } from "./exemption";
+
 /** Sentinel value for "no branch/team set" in multi-select filters. */
 export const NONE_VALUE = "__none__";
 
@@ -50,10 +52,17 @@ export const STATUS_OPTIONS: { value: WorkerStatus; label: string }[] = [
 
 export const DEFAULT_STATUSES: readonly WorkerStatus[] = Object.freeze(["active", "exempt"] as WorkerStatus[]);
 
-/** Single status per worker: archived wins over exempt, else active (in the shift rotation). */
-export function workerStatus(w: { is_archived?: number; is_exempt: number }): WorkerStatus {
+/**
+ * Single status per worker: archived wins over exempt, else active (in the shift rotation).
+ * "exempt" = exemption active on `today` (default: Israel today). An expired
+ * exemption is "active" — the list shows a muted "פטור פג" hint instead.
+ */
+export function workerStatus(
+  w: { is_archived?: number; is_exempt: number; exemption_expires_at?: string | null },
+  today: string = todayIso()
+): WorkerStatus {
   if (w.is_archived === 1) return "archived";
-  if (w.is_exempt === 1) return "exempt";
+  if (isExemptOn(w, today)) return "exempt";
   return "active";
 }
 
@@ -158,6 +167,7 @@ export interface FilterableWorker {
   team?: string | null;
   in_whatsapp_group?: number;
   is_exempt: number;
+  exemption_expires_at?: string | null;
   is_archived?: number;
 }
 

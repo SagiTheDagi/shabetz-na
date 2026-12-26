@@ -24,6 +24,12 @@ describe("workerStatus", () => {
     assert.equal(workerStatus({ is_archived: 0, is_exempt: 1 }), "exempt");
     assert.equal(workerStatus({ is_exempt: 0 }), "active");
   });
+  it("exemption expiry vs today (inclusive): expired -> active", () => {
+    const e = (d: string | null) => ({ is_archived: 0, is_exempt: 1, exemption_expires_at: d });
+    assert.equal(workerStatus(e("2027-02-15"), "2027-02-15"), "exempt");
+    assert.equal(workerStatus(e("2027-02-15"), "2027-02-16"), "active");
+    assert.equal(workerStatus(e(null), "2099-01-01"), "exempt");
+  });
 });
 
 describe("parseStatuses / sameStatuses", () => {
@@ -127,6 +133,12 @@ describe("applyFilters / activeFilterCount", () => {
   const ids = (f: Partial<typeof DEFAULT_FILTERS>) =>
     applyFilters(workers, { ...DEFAULT_FILTERS, ...f }).map((x) => x.worker_id);
 
+  it("expired exemption filters as active", () => {
+    const ws = [w({ worker_id: "p", is_exempt: 1, exemption_expires_at: "2000-01-01" }), w({ worker_id: "f", is_exempt: 1, exemption_expires_at: "2999-01-01" })];
+    const by = (s: "active" | "exempt") => applyFilters(ws, { ...DEFAULT_FILTERS, statuses: [s] }).map((x) => x.worker_id);
+    assert.deepEqual(by("active"), ["p"]);
+    assert.deepEqual(by("exempt"), ["f"]);
+  });
   it("default hides archived", () => assert.deepEqual(ids({}), ["a", "b"]));
   it("status combos", () => {
     assert.deepEqual(ids({ statuses: ["archived"] }), ["c"]);

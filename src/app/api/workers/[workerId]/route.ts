@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { withApiErrors } from "@/lib/api-helpers";
-import { validateString, validateOptionalString, validateBoolean } from "@/lib/validation";
+import { toPublicWorker } from "@/lib/public-worker";
+import type { WorkerWithRank } from "@/lib/types";
+import { todayIso } from "@/lib/exemption";
+import { validateString, validateOptionalString, validateBoolean, validateExemptionExpiry } from "@/lib/validation";
 
 type Params = { params: Promise<{ workerId: string }> };
 
@@ -16,6 +19,8 @@ export const PUT = withApiErrors(async (req: NextRequest, { params }: Params) =>
   const exemption_reason = is_exempt
     ? validateString(body.exemption_reason, "סיבת פטור", 500)
     : null;
+  // PUT is a full replace: missing exemption_expires_at → no expiry. Un-exempt clears it.
+  const exemption_expires_at = is_exempt ? validateExemptionExpiry(body.exemption_expires_at) : null;
   const receives_shift_allocation = validateBoolean(body.receives_shift_allocation ?? true);
   const branch = validateOptionalString(body.branch, "ענף", 100);
   const team = validateOptionalString(body.team, "צוות", 100);
@@ -28,7 +33,7 @@ export const PUT = withApiErrors(async (req: NextRequest, { params }: Params) =>
   }
 
   let password_hash_update = "";
-  const values: unknown[] = [name, rank_id, is_admin, is_exempt, exemption_reason, receives_shift_allocation, branch, team];
+  const values: unknown[] = [name, rank_id, is_admin, is_exempt, exemption_reason, exemption_expires_at, receives_shift_allocation, branch, team];
 
   if (is_admin && body.password) {
     const hash = await hashPassword(body.password);
@@ -39,7 +44,7 @@ export const PUT = withApiErrors(async (req: NextRequest, { params }: Params) =>
   values.push(workerId);
 
   const result = db.prepare(
-    `UPDATE Worker SET name = ?, rank_id = ?, is_admin = ?, is_exempt = ?, exemption_reason = ?, receives_shift_allocation = ?, branch = ?, team = ?, updated_at = datetime('now')${password_hash_update} WHERE worker_id = ?`
+    `UPDATE Worker SET name = ?, rank_id = ?, is_admin = ?, is_exempt = ?, exemption_reason = ?, exemption_expires_at = ?, receives_shift_allocation = ?, branch = ?, team = ?, updated_at = datetime('now')${password_hash_update} WHERE worker_id = ?`
   ).run(...values);
 
   if (result.changes === 0) {
@@ -48,8 +53,8 @@ export const PUT = withApiErrors(async (req: NextRequest, { params }: Params) =>
 
   const updated = db.prepare(
     "SELECT w.*, r.name as rank_name FROM Worker w JOIN Rank r ON r.rank_id = w.rank_id WHERE w.worker_id = ?"
-  ).get(workerId);
-  return NextResponse.json(updated);
+  ).get(workerId) as WorkerWithRank;
+  return NextResponse.json(toPublicWorker(updated));
 });
 
 export const PATCH = withApiErrors(async (req: NextRequest, { params }: Params) => {
@@ -96,10 +101,32 @@ export const PATCH = withApiErrors(async (req: NextRequest, { params }: Params) 
       const reason = validateString(body.exemption_reason, "סיבת פטור", 500);
       fields.push("exemption_reason = ?");
       values.push(reason);
+      // Key sent → use it. Key absent (older callers): keep a FUTURE stored
+      // expiry, but drop a PAST one — re-asserting exempt must not be silently
+      // overridden by a stale date (src/lib/exemption.ts).
+      if ("exemption_expires_at" in body) {
+        fields.push("exemption_expires_at = ?");
+        values.push(validateExemptionExpiry(body.exemption_expires_at));
+      } else {
+        fields.push("exemption_expires_at = CASE WHEN exemption_expires_at < ? THEN NULL ELSE exemption_expires_at END");
+        values.push(todayIso());
+      }
     } else {
       fields.push("exemption_reason = ?");
       values.push(null);
+      // Invariant: no expiry without an exemption (src/lib/exemption.ts).
+      fields.push("exemption_expires_at = ?");
+      values.push(null);
     }
+  } else if ("exemption_expires_at" in body) {
+    // Expiry alone: only allowed on a worker who is currently flagged exempt.
+    const cur = db.prepare("SELECT is_exempt FROM Worker WHERE worker_id = ?").get(workerId) as { is_exempt: number } | undefined;
+    if (!cur) return NextResponse.json({ error: "עובד לא נמצא" }, { status: 404 });
+    if (cur.is_exempt !== 1) {
+      return NextResponse.json({ error: "לא ניתן להגדיר תפוגת פטור לעובד שאינו פטור" }, { status: 400 });
+    }
+    fields.push("exemption_expires_at = ?");
+    values.push(validateExemptionExpiry(body.exemption_expires_at));
   }
   if ("receives_shift_allocation" in body) {
     fields.push("receives_shift_allocation = ?");

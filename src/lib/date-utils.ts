@@ -89,6 +89,13 @@ export function enumerateDates(startIso: string, endIso: string): string[] {
   return out;
 }
 
+/** Shift an ISO date by a number of calendar days. */
+export function addDaysIso(iso: string, days: number): string {
+  const d = fromIsoDate(iso);
+  d.setDate(d.getDate() + days);
+  return toIsoDate(d);
+}
+
 /** Inclusive day count between two ISO dates. */
 export function daysBetween(startIso: string, endIso: string): number {
   const ms = fromIsoDate(endIso).getTime() - fromIsoDate(startIso).getTime();

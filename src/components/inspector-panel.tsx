@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { X, Phone, AlertTriangle, MessageCircle, Users, Clock, FileText, Save, Archive, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { HEBREW_DAYS } from "@/lib/date-utils";
+import { EXPIRY_INCOMPLETE_MESSAGE, ExemptionExpiryInput, isExpiryIncomplete } from "@/components/exemption-expiry-input";
+import { ExemptionBadge } from "@/components/exemption-badge";
 
 export interface InspectorWorkerData {
   worker_id: string;
@@ -13,6 +15,8 @@ export interface InspectorWorkerData {
   rank_name: string;
   is_exempt: number;
   exemption_reason: string | null;
+  /** 'YYYY-MM-DD' inclusive, null = no expiry. See src/lib/exemption.ts. */
+  exemption_expires_at: string | null;
   receives_shift_allocation: number;
   release_date: string | null;
   branch: string | null;
@@ -117,9 +121,11 @@ export function InspectorPanel({
   const [editedConstraints, setEditedConstraints] = useState(worker?.standing_constraints ?? "");
   const [editedExempt, setEditedExempt] = useState(worker?.is_exempt === 1);
   const [editedExemptReason, setEditedExemptReason] = useState(worker?.exemption_reason ?? "");
+  const [editedExemptExpiry, setEditedExemptExpiry] = useState(worker?.exemption_expires_at ?? "");
   const [editedWhatsapp, setEditedWhatsapp] = useState(worker?.in_whatsapp_group === 1);
   const [editedAllocation, setEditedAllocation] = useState(worker?.receives_shift_allocation === 1);
   const [saving, setSaving] = useState(false);
+  const expiryRef = useRef<HTMLInputElement>(null);
   // Reset state when switching to a different worker (not on every field update to `worker`).
   const [prevWorkerId, setPrevWorkerId] = useState(worker?.worker_id);
   if (worker?.worker_id !== prevWorkerId) {
@@ -132,6 +138,7 @@ export function InspectorPanel({
       setEditedConstraints(worker.standing_constraints ?? "");
       setEditedExempt(worker.is_exempt === 1);
       setEditedExemptReason(worker.exemption_reason ?? "");
+      setEditedExemptExpiry(worker.exemption_expires_at ?? "");
       setEditedWhatsapp(worker.in_whatsapp_group === 1);
       setEditedAllocation(worker.receives_shift_allocation === 1);
     }
@@ -146,12 +153,28 @@ export function InspectorPanel({
       editedNotes !== (worker.notes ?? "") ||
       editedConstraints !== (worker.standing_constraints ?? "") ||
       editedExempt !== (worker.is_exempt === 1) ||
-      editedExemptReason !== (worker.exemption_reason ?? "") ||
+      // Reason/expiry only count while exempt; un-exempting clears them server-side.
+      (editedExempt &&
+        (editedExemptReason !== (worker.exemption_reason ?? "") ||
+          editedExemptExpiry !== (worker.exemption_expires_at ?? ""))) ||
       editedWhatsapp !== (worker.in_whatsapp_group === 1) ||
       editedAllocation !== (worker.receives_shift_allocation === 1));
 
+  function handleExemptToggle(on: boolean) {
+    // A new exemption starts blank, not with the reason/expiry of one already cancelled and saved.
+    if (on && worker?.is_exempt !== 1) {
+      setEditedExemptReason("");
+      setEditedExemptExpiry("");
+    }
+    setEditedExempt(on);
+  }
+
   async function handleSave() {
     if (!worker) return;
+    if (editedExempt && isExpiryIncomplete(expiryRef.current)) {
+      toast.error(EXPIRY_INCOMPLETE_MESSAGE);
+      return;
+    }
     setSaving(true);
     
     try {
@@ -166,6 +189,8 @@ export function InspectorPanel({
           standing_constraints: editedConstraints || null,
           is_exempt: editedExempt,
           exemption_reason: editedExempt ? editedExemptReason : null,
+          // Sent only while exempt; un-exempting clears it server-side.
+          ...(editedExempt ? { exemption_expires_at: editedExemptExpiry || null } : {}),
           in_whatsapp_group: editedWhatsapp,
           receives_shift_allocation: editedAllocation,
         }),
@@ -184,6 +209,7 @@ export function InspectorPanel({
             standing_constraints: editedConstraints || null,
             is_exempt: editedExempt ? 1 : 0,
             exemption_reason: editedExempt ? editedExemptReason : null,
+            exemption_expires_at: editedExempt ? editedExemptExpiry || null : null,
             in_whatsapp_group: editedWhatsapp ? 1 : 0,
             receives_shift_allocation: editedAllocation ? 1 : 0,
           });
@@ -289,7 +315,7 @@ export function InspectorPanel({
                 />
                 <ToggleButton
                   checked={editedExempt}
-                  onChange={setEditedExempt}
+                  onChange={handleExemptToggle}
                   label="פטור ממשמרות"
                   activeColor="red"
                 />
@@ -300,12 +326,13 @@ export function InspectorPanel({
           {/* Status badges - read only mode */}
           {!editable && (
             <div className="flex flex-wrap gap-2">
-              {worker.is_exempt === 1 && (
-                <span className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] bg-red-500/10 text-red-400 border border-red-500/20">
-                  <AlertTriangle className="h-3 w-3" />
-                  פטור
-                </span>
-              )}
+              <ExemptionBadge
+                worker={worker}
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] border"
+                activeClass="bg-red-500/10 text-red-400 border-red-500/20"
+                expiredClass="bg-gray-500/10 text-gray-400 border-gray-500/20"
+                icon={<AlertTriangle className="h-3 w-3" />}
+              />
               {worker.in_whatsapp_group === 1 ? (
                 <span className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] bg-green-500/10 text-green-400 border border-green-500/20">
                   <MessageCircle className="h-3 w-3" />
@@ -334,6 +361,14 @@ export function InspectorPanel({
                 onChange={(e) => setEditedExemptReason(e.target.value)}
                 placeholder="הזן סיבת פטור..."
                 className="w-full px-3 py-2 rounded-lg bg-red-500/5 border border-red-500/20 text-[13px] resize-none h-20 focus:outline-none focus:border-red-500/40"
+              />
+              <label className="text-[11px] font-medium uppercase tracking-wide text-red-400">תוקף פטור (כולל)</label>
+              <ExemptionExpiryInput
+                key={worker.worker_id}
+                inputRef={expiryRef}
+                value={editedExemptExpiry}
+                onChange={setEditedExemptExpiry}
+                inputClassName="w-full px-3 py-2 rounded-lg bg-red-500/5 border border-red-500/20 text-[13px] focus:outline-none focus:border-red-500/40"
               />
             </div>
           )}

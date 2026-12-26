@@ -7,6 +7,7 @@
 
 import type { Database } from "better-sqlite3";
 import { toIsoDate } from "./date-utils";
+import { exemptActiveSql, todayIso } from "./exemption";
 import type { JusticeChartData, JusticeChartEntry } from "./types";
 
 type RawRow = {
@@ -20,6 +21,22 @@ type RawRow = {
   period_end: string;
   updated_at: string;
 };
+
+/**
+ * Assign screens' "sort by shift count", ascending. No chart row counts as 0
+ * (new worker, no allocation), except for a worker flagged exempt: they were
+ * probably left out of the chart while exempt, so the count is unknown and
+ * sorts last. They can still be a candidate for shifts after the expiry.
+ */
+export function compareShiftCount<W extends { worker_id: string; is_exempt: number }>(
+  a: W,
+  b: W,
+  counts: ReadonlyMap<string, number> | undefined
+): number {
+  const of = (w: W) => counts?.get(w.worker_id) ?? (w.is_exempt ? Infinity : 0);
+  const [ca, cb] = [of(a), of(b)];
+  return ca === cb ? 0 : ca - cb;
+}
 
 /** Trailing one-year window ending today, as local calendar dates. */
 export function getJusticePeriod(now: Date = new Date()): { periodStart: string; periodEnd: string } {
@@ -77,6 +94,9 @@ export function buildChartData(db: Database): JusticeChartData {
 /**
  * Recompute the chart from ShiftHistory for the trailing year and store it.
  * Only active, non-exempt workers that receive shift allocation are included;
+ * "exempt" = exemption active on `now` (Israel date) — an expired exemption
+ * counts as a regular worker (src/lib/exemption.ts).
+ * Consequence: a worker exempt at recompute time has NO row, see compareShiftCount.
  * each gets a row for every shift type (zero if none).
  */
 export function recomputeJusticeChart(db: Database, now: Date = new Date()): JusticeChartData {
@@ -94,10 +114,10 @@ export function recomputeJusticeChart(db: Database, now: Date = new Date()): Jus
          JOIN ShiftDate sd ON sd.shift_date_id = sh2.shift_date_id
          WHERE sd.date >= ? AND sd.date <= ?
        ) sh ON sh.worker_id = w.worker_id AND sh.shift_type_id = st.shift_type_id
-       WHERE w.is_archived = 0 AND w.receives_shift_allocation = 1 AND w.is_exempt = 0
+       WHERE w.is_archived = 0 AND w.receives_shift_allocation = 1 AND NOT ${exemptActiveSql("w")}
        GROUP BY w.worker_id, st.shift_type_id`
     )
-    .all(periodStart, periodEnd) as {
+    .all(periodStart, periodEnd, todayIso(now)) as {
     worker_id: string;
     shift_type_id: string;
     total_shifts: number;

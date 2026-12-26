@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { todayIso } from "@/lib/exemption";
 
 interface WorkerRow {
   worker_id: string;
@@ -44,6 +45,17 @@ export async function POST(req: Request) {
        rank_id = COALESCE(?, rank_id),
        is_exempt = COALESCE(?, is_exempt),
        exemption_reason = COALESCE(?, exemption_reason),
+       -- No expiry column in the file. RHS column refs see the OLD row, so
+       -- COALESCE(?, is_exempt) = the NEW flag. See src/lib/exemption.ts.
+       --  * import un-exempts            -> drop the expiry
+       --  * import says exempt (=1) and the stored expiry is already past
+       --    (today, Israel) -> drop it, else the file's "exempt" would be
+       --    silently ignored (worker stays a regular candidate)
+       --  * column absent / future expiry -> keep
+       exemption_expires_at = CASE
+         WHEN COALESCE(?, is_exempt) = 0 THEN NULL
+         WHEN ? = 1 AND exemption_expires_at < ? THEN NULL
+         ELSE exemption_expires_at END,
        receives_shift_allocation = COALESCE(?, receives_shift_allocation),
        release_date = COALESCE(?, release_date),
        notes = COALESCE(?, notes),
@@ -85,6 +97,9 @@ export async function POST(req: Request) {
           row.rank_id ?? null,
           row.is_exempt ?? null,
           row.exemption_reason ?? null,
+          row.is_exempt ?? null, // exemption_expires_at CASE: new flag
+          row.is_exempt ?? null, // exemption_expires_at CASE: "file says exempt"
+          todayIso(),            // exemption_expires_at CASE: past-expiry cutoff
           row.receives_shift_allocation ?? null,
           row.release_date ?? null,
           row.notes ?? null,

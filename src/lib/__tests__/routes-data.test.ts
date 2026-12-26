@@ -221,6 +221,22 @@ describe("/api/workers/import", () => {
     assert.equal(count("Worker", "worker_id='9' AND is_archived=0"), 1);
     assert.equal(count("Worker", "worker_id='3' AND is_archived=0"), 1);
   });
+  it("exemption expiry: future kept while exempt, past dropped when file says exempt, cleared on un-exempt, untouched when column absent", async () => {
+    db.exec(`INSERT INTO Worker (worker_id,name,rank_id,is_exempt,exemption_reason,exemption_expires_at) VALUES
+      ('1','a','R1',1,'r','2999-02-15'),('2','b','R1',1,'r','2999-02-15'),('3','c','R1',1,'r','2000-02-15'),
+      ('4','d','R1',1,'r','2000-02-15')`);
+    await imp([
+      w("1", { is_exempt: 1, exemption_reason: "r" }),
+      w("2", { is_exempt: 0 }),
+      w("3", { is_exempt: null }),
+      w("4", { is_exempt: 1, exemption_reason: "r" }),
+    ]);
+    const e = (id: string) => (db.prepare("SELECT exemption_expires_at e FROM Worker WHERE worker_id=?").get(id) as { e: string | null }).e;
+    assert.equal(e("1"), "2999-02-15");
+    assert.equal(e("2"), null);
+    assert.equal(e("3"), "2000-02-15", "column absent: untouched even if past");
+    assert.equal(e("4"), null, "file re-asserts exempt over a past expiry -> permanent");
+  });
   it("new worker with is_exempt/receives_shift_allocation omitted still imports", async () => {
     // spreadsheet rows may leave these columns out; DB columns are NOT NULL
     const res = await imp([{ worker_id: "5", name: "n", rank_id: "R1" }]);

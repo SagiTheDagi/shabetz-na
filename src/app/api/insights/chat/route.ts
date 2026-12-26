@@ -10,7 +10,7 @@ import { getDb } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { withApiErrors } from "@/lib/api-helpers";
 import { ensureInsightsSchema } from "@/lib/insights/views";
-import { toIsoDate } from "@/lib/date-utils";
+import { todayIso } from "@/lib/exemption";
 import { getReadonlyDb } from "@/lib/insights/readonly-db";
 import { getResultStore } from "@/lib/insights/result-store";
 import { getBudget, BUDGET_EXCEEDED_MESSAGE } from "@/lib/insights/budget";
@@ -74,7 +74,8 @@ export const POST = withApiErrors(async (req: Request) => {
     throw e;
   }
 
-  const today = toIsoDate(new Date());
+  // Israel date regardless of server TZ (a UTC container would lag up to 3h).
+  const today = todayIso();
   const current = roDb
     .prepare("SELECT quarter_id FROM Quarter WHERE start_date <= ? AND end_date >= ? ORDER BY quarter_id LIMIT 1")
     .get(today, today) as { quarter_id: string } | undefined;

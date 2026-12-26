@@ -1,6 +1,8 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
+import { activeExemptionLabel } from "@/lib/exemption";
+import { compareShiftCount } from "@/lib/justice-chart";
 import { BottomSheet } from "@/components/mobile/bottom-sheet";
 import { DateChip, monthLabel } from "@/components/mobile/date-chip";
 import { Avatar } from "@/components/mobile/avatar";
@@ -27,8 +29,12 @@ export interface MCandidate {
   branch: string | null;
   team: string | null;
   eligibility_priority: number | null;
+  /** Raw DB flag. */
   is_exempt: number;
   exemption_reason: string | null;
+  exemption_expires_at: string | null;
+  /** Exempt on THIS shift's date (expiry-aware, from getSortedWorkers). Use for behaviour. */
+  exempt_on_date: number;
   is_eligible: boolean;
   availability_status: string | null;
   days_since_last_shift: number | null;
@@ -58,12 +64,13 @@ const SEV_COLOR: Record<string, string> = {
 const SEV_ORDER = ["green", "orange", "amber", "red"];
 
 function severity(c: MCandidate): string {
-  if (c.is_exempt === 1 || !c.is_eligible || c.availability_status === "unavailable") return "red";
+  if (c.exempt_on_date === 1 || !c.is_eligible || c.availability_status === "unavailable") return "red";
   return c.warnings.reduce((m, w) => (SEV_ORDER.indexOf(w.severity) > SEV_ORDER.indexOf(m) ? w.severity : m), "green");
 }
 
 function note(c: MCandidate): { text: string; color: string } {
-  if (c.is_exempt === 1) return { text: `פטור${c.exemption_reason ? " · " + c.exemption_reason : ""}`, color: SEV_COLOR.red };
+  if (c.exempt_on_date === 1)
+    return { text: `${activeExemptionLabel(c)}${c.exemption_reason ? " · " + c.exemption_reason : ""}`, color: SEV_COLOR.red };
   if (!c.is_eligible) return { text: "לא כשיר למשמרת זו", color: SEV_COLOR.red };
   if (c.availability_status === "unavailable") return { text: "לא יכול ביום זה", color: SEV_COLOR.red };
   const red = c.warnings.find((x) => x.severity === "red");
@@ -207,7 +214,7 @@ export function MobileAssign({
     let l = candidates;
     const s = q.trim().toLowerCase();
     if (s) l = l.filter((c) => c.name.toLowerCase().includes(s) || c.worker_id.includes(s));
-    if (!showExempt) l = l.filter((c) => c.is_exempt === 0);
+    if (!showExempt) l = l.filter((c) => c.exempt_on_date === 0);
     if (rankF.length) l = l.filter((c) => rankF.includes(c.rank_name));
     if (branchF.length) l = l.filter((c) => c.branch !== null && branchF.includes(c.branch));
     if (teamF.length) l = l.filter((c) => c.team !== null && teamF.includes(c.team));
@@ -226,7 +233,7 @@ export function MobileAssign({
       else if (sortKey === "days") userSort = days(b) - days(a);
       else if (sortKey === "priority") userSort = pa - pb;
       else if (sortKey === "count")
-        userSort = (justiceMap?.get(a.worker_id) ?? 0) - (justiceMap?.get(b.worker_id) ?? 0);
+        userSort = compareShiftCount(a, b, justiceMap);
       if (userSort) return userSort;
       return days(b) - days(a);
     });

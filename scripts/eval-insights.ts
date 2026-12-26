@@ -20,6 +20,7 @@ import { buildContextMessage } from "../src/lib/insights/prompt";
 import { runChatLoop, type ChatEvent, type Effort, type LoopClient } from "../src/lib/insights/chat-loop";
 import { computeCost } from "../src/lib/insights/pricing";
 import { toIsoDate } from "../src/lib/date-utils";
+import { exemptActiveSql, todayIso } from "../src/lib/exemption";
 
 interface Case {
   q: string;
@@ -35,7 +36,7 @@ const CASES: Case[] = [
   { q: "כמה דרגות מוגדרות במערכת?", expectSql: "SELECT COUNT(*) FROM Rank", tool: "list_reference" },
   { q: "כמה סוגי משמרות יש?", expectSql: "SELECT COUNT(*) FROM ShiftType", tool: "list_reference" },
   { q: "כמה רבעונים קיימים במערכת?", expectSql: "SELECT COUNT(*) FROM Quarter", tool: "list_reference" },
-  { q: "כמה עובדים פטורים ממשמרות (לא בארכיון)?", expectSql: "SELECT COUNT(*) FROM Worker WHERE is_exempt = 1 AND is_archived = 0" },
+  { q: "כמה עובדים פטורים ממשמרות (לא בארכיון)?", expectSql: `SELECT COUNT(*) FROM Worker w WHERE ${exemptActiveSql("w").replace("?", `'${todayIso()}'`)} AND is_archived = 0` },
   { q: "כמה תאריכי משמרות יש ברבעון הנוכחי?", expectSql: "SELECT COUNT(*) FROM ShiftDate sd JOIN Quarter q ON q.quarter_id = sd.quarter_id WHERE date('now') BETWEEN q.start_date AND q.end_date" },
   { q: "כמה משמרות סופ\"ש יש בסך הכל ברבעון הנוכחי?", expectSql: "SELECT COUNT(*) FROM ShiftDate sd JOIN Quarter q ON q.quarter_id = sd.quarter_id WHERE sd.is_weekend = 1 AND date('now') BETWEEN q.start_date AND q.end_date" },
   { q: "כמה משמרות (משובץ ראשי) שובצו בסך הכל ברבעון הנוכחי?", expectSql: "SELECT COUNT(*) FROM ShiftAssignment sa JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id JOIN Quarter q ON q.quarter_id = sd.quarter_id WHERE sa.role = 'shift' AND date('now') BETWEEN q.start_date AND q.end_date" },

@@ -8,6 +8,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
+import { toDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/button";
 import { CalendarDays, CircleCheck, Pencil, History, Plus, Info } from "lucide-react";
 
@@ -18,6 +19,9 @@ export interface WorkerDetailData {
   rank_name: string;
   is_exempt: number;
   exemption_reason: string | null;
+  exemption_expires_at?: string | null;
+  /** From the assign screen: exempt on the selected shift's date. */
+  exempt_on_date?: number;
   receives_shift_allocation: number;
   release_date: string | null;
   branch: string | null;
@@ -103,8 +107,10 @@ export function WorkerDetailPopover({
           <div className="flex gap-2">
             <span className="text-muted-foreground shrink-0">פטור:</span>
             {worker.is_exempt ? (
-              <span className="text-red-600 dark:text-red-400 font-medium">
-                כן{worker.exemption_reason ? ` (סיבה: ${worker.exemption_reason})` : ""}
+              <span className={worker.exempt_on_date === 0 ? "text-muted-foreground" : "text-red-600 dark:text-red-400 font-medium"}>
+                כן{worker.exemption_expires_at ? ` עד ${toDisplayDate(worker.exemption_expires_at)}` : " (ללא תפוגה)"}
+                {worker.exemption_reason ? ` (סיבה: ${worker.exemption_reason})` : ""}
+                {worker.exempt_on_date === 0 ? " · לא חל על תאריך משמרת זה" : ""}
               </span>
             ) : (
               <span>ללא</span>
@@ -194,7 +200,7 @@ export function WorkerDetailPopover({
             <p className="font-medium text-xs text-muted-foreground">היסטוריית משמרות</p>
             <div className="flex justify-between">
               <span className="text-muted-foreground">משמרות בשנה האחרונה</span>
-              <span className="font-medium">{totalShiftsLastYear ?? 0}</span>
+              <span className="font-medium">{/* undefined = no justice-chart row = unknown, not 0 */}{totalShiftsLastYear ?? "—"}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">ימים מאז המשמרת האחרונה</span>

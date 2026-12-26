@@ -2,13 +2,16 @@
 
 import { LoadingState } from "@/components/loading-state";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/mobile/avatar";
 import { ToggleRow } from "@/components/mobile/toggle-row";
-import type { Rank, Worker } from "@/lib/types";
+import { EXPIRY_INCOMPLETE_MESSAGE, ExemptionExpiryInput, isExpiryIncomplete } from "@/components/exemption-expiry-input";
+import { ExemptionBadge } from "@/components/exemption-badge";
+import type { PublicWorker } from "@/lib/public-worker";
+import type { Rank, WorkerWithRank } from "@/lib/types";
 
-type WorkerRow = Worker & { rank_name: string };
+type WorkerRow = PublicWorker<WorkerWithRank>;
 
 interface Form {
   name: string;
@@ -20,6 +23,8 @@ interface Form {
   receives_shift_allocation: boolean;
   is_exempt: boolean;
   exemption_reason: string;
+  /** 'YYYY-MM-DD' or "" = no expiry. */
+  exemption_expires_at: string;
   is_admin: boolean;
   standing_constraints: string;
   notes: string;
@@ -39,6 +44,7 @@ function toForm(w: WorkerRow): Form {
     receives_shift_allocation: w.receives_shift_allocation === 1,
     is_exempt: w.is_exempt === 1,
     exemption_reason: w.exemption_reason ?? "",
+    exemption_expires_at: w.exemption_expires_at ?? "",
     is_admin: w.is_admin === 1,
     standing_constraints: w.standing_constraints ?? "",
     notes: w.notes ?? "",
@@ -88,6 +94,7 @@ export default function WorkerDetailPage() {
   const [stats, setStats] = useState<{ shifts: number; weekends: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [missing, setMissing] = useState(false);
+  const expiryRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const id = decodeURIComponent(workerId);
@@ -123,10 +130,31 @@ export default function WorkerDetailPage() {
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(worker));
   const hint = releaseHint(form.release_date);
 
-  async function save(patch?: Partial<Form>) {
+  /** Archive/restore only: unsaved edits stay in the form, so an unfinished field can't block it. */
+  async function toggleArchive() {
+    if (!worker) return;
+    const archived = worker.is_archived !== 1;
+    setSaving(true);
+    const res = await fetch(`/api/workers/${encodeURIComponent(worker.worker_id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_archived: archived }),
+    });
+    setSaving(false);
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      return toast.error(err?.error ?? "שמירה נכשלה");
+    }
+    setWorker((w) => (w ? { ...w, is_archived: archived ? 1 : 0 } : w));
+    set("is_archived", archived);
+    toast.success("נשמר");
+  }
+
+  async function save() {
     if (!form || !worker) return;
-    const f = { ...form, ...patch };
+    const f = form;
     if (f.is_exempt && !f.exemption_reason.trim()) return toast.error("יש להזין סיבת פטור");
+    if (f.is_exempt && isExpiryIncomplete(expiryRef.current)) return toast.error(EXPIRY_INCOMPLETE_MESSAGE);
     setSaving(true);
     const res = await fetch(`/api/workers/${encodeURIComponent(worker.worker_id)}`, {
       method: "PATCH",
@@ -141,6 +169,8 @@ export default function WorkerDetailPage() {
         receives_shift_allocation: f.receives_shift_allocation,
         is_exempt: f.is_exempt,
         exemption_reason: f.exemption_reason,
+        // Sent only while exempt; un-exempting clears it server-side.
+        ...(f.is_exempt ? { exemption_expires_at: f.exemption_expires_at || null } : {}),
         is_admin: f.is_admin,
         standing_constraints: f.standing_constraints || null,
         notes: f.notes || null,
@@ -167,8 +197,9 @@ export default function WorkerDetailPage() {
       receives_shift_allocation: f.receives_shift_allocation ? 1 : 0,
       is_exempt: f.is_exempt ? 1 : 0,
       exemption_reason: f.is_exempt ? f.exemption_reason : null,
+      exemption_expires_at: f.is_exempt ? f.exemption_expires_at || null : null,
       is_admin: f.is_admin ? 1 : 0,
-      password_hash: f.password ? "set" : worker.password_hash,
+      has_password: !!f.password || worker.has_password,
       standing_constraints: f.standing_constraints || null,
       notes: f.notes || null,
       in_whatsapp_group: f.in_whatsapp_group ? 1 : 0,
@@ -191,8 +222,14 @@ export default function WorkerDetailPage() {
         {form.is_archived && (
           <span className="mr-auto text-[11.5px] px-2.5 py-1 rounded-md bg-[#292b31] nocturne-text-tertiary">ארכיון</span>
         )}
-        {!form.is_archived && form.is_exempt && (
-          <span className="mr-auto text-[11.5px] px-2.5 py-1 rounded-md bg-[#3f2b2f] nocturne-error">פטור</span>
+        {/* Header badge reflects the STORED worker, evaluated for today (src/lib/exemption.ts). */}
+        {!form.is_archived && (
+          <ExemptionBadge
+            worker={worker}
+            className="mr-auto text-[11.5px] px-2.5 py-1 rounded-md"
+            activeClass="bg-[#3f2b2f] nocturne-error"
+            expiredClass="bg-[#292b31] nocturne-text-tertiary"
+          />
         )}
       </div>
 
@@ -282,6 +319,11 @@ export default function WorkerDetailPage() {
               <Field label="סיבת פטור">
                 <input className={inputCls} value={form.exemption_reason} onChange={(e) => set("exemption_reason", e.target.value)} />
               </Field>
+              <div className="mt-2.5">
+                <Field label="תוקף פטור (כולל)">
+                  <ExemptionExpiryInput inputRef={expiryRef} value={form.exemption_expires_at} onChange={(v) => set("exemption_expires_at", v)} inputClassName={inputCls} />
+                </Field>
+              </div>
             </div>
           )}
         </div>
@@ -297,7 +339,7 @@ export default function WorkerDetailPage() {
           <ToggleRow label="מנהל מערכת" hint="גישה למסכי הניהול והשיבוץ" checked={form.is_admin} onChange={(v) => set("is_admin", v)} />
           {form.is_admin && (
             <div className="px-3 pt-2.5 pb-3">
-              <Field label={worker.password_hash ? "איפוס סיסמה (סיסמה חדשה)" : "הגדרת סיסמה"}>
+              <Field label={worker.has_password ? "איפוס סיסמה (סיסמה חדשה)" : "הגדרת סיסמה"}>
                 <input type="password" autoComplete="new-password" className={inputCls} dir="ltr" value={form.password} onChange={(e) => set("password", e.target.value)} />
               </Field>
             </div>
@@ -310,7 +352,7 @@ export default function WorkerDetailPage() {
         </div>
 
         <button
-          onClick={() => save({ is_archived: !form.is_archived })}
+          onClick={toggleArchive}
           disabled={saving}
           className={`min-h-11 rounded-[10px] border text-[13.5px] ${
             form.is_archived ? "nocturne-border" : "border-[#6b3b40] nocturne-error"

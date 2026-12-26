@@ -8,11 +8,13 @@ import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 
 import {
+  compareShiftCount,
   buildChartData,
   filterJusticeEntries,
   getJusticePeriod,
   recomputeJusticeChart,
 } from "../justice-chart";
+import { todayIso } from "../exemption";
 import type { JusticeChartEntry } from "../types";
 
 // Fixed "today"; window is 2025-06-15 .. 2026-06-15 inclusive.
@@ -29,6 +31,7 @@ function createSchema(d: Database.Database) {
     CREATE TABLE Worker (
       worker_id TEXT PRIMARY KEY, name TEXT NOT NULL, rank_id TEXT NOT NULL,
       is_exempt INTEGER NOT NULL DEFAULT 0,
+      exemption_expires_at TEXT,
       receives_shift_allocation INTEGER NOT NULL DEFAULT 1,
       is_archived INTEGER NOT NULL DEFAULT 0
     );
@@ -50,10 +53,10 @@ function createSchema(d: Database.Database) {
 function addWorker(
   id: string,
   name: string,
-  opts: { rank?: string; exempt?: number; allocation?: number; archived?: number } = {}
+  opts: { rank?: string; exempt?: number; expires?: string | null; allocation?: number; archived?: number } = {}
 ) {
-  db.prepare("INSERT INTO Worker VALUES (?, ?, ?, ?, ?, ?)").run(
-    id, name, opts.rank ?? "R1", opts.exempt ?? 0, opts.allocation ?? 1, opts.archived ?? 0
+  db.prepare("INSERT INTO Worker VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    id, name, opts.rank ?? "R1", opts.exempt ?? 0, opts.expires ?? null, opts.allocation ?? 1, opts.archived ?? 0
   );
 }
 
@@ -90,6 +93,16 @@ describe("recomputeJusticeChart: who is included", () => {
     addWorker("4", "ללא הקצאה", { allocation: 0 });
     const { entries } = recomputeJusticeChart(db, NOW);
     assert.deepEqual(entries.map((e) => e.worker_id), ["1"]);
+  });
+
+  it("exemption expiry: expired (before NOW) included; expiring today/later excluded", () => {
+    // NOW's Israel date is the comparison point (inclusive expiry).
+    const today = todayIso(NOW);
+    addWorker("1", "פג", { exempt: 1, expires: "2000-01-01" });
+    addWorker("2", "עד היום", { exempt: 1, expires: today });
+    addWorker("3", "עתידי", { exempt: 1, expires: "2999-12-31" });
+    const { entries } = recomputeJusticeChart(db, NOW);
+    assert.deepEqual([...new Set(entries.map((e) => e.worker_id))], ["1"]);
   });
 
   it("gives a zero row for every shift type to a worker with no history", () => {
@@ -227,5 +240,18 @@ describe("filterJusticeEntries", () => {
   it("does not mutate the input", () => {
     filterJusticeEntries(entries, { minTotal: 99 });
     assert.equal(entries.length, 3);
+  });
+});
+
+describe("compareShiftCount", () => {
+  const counts = new Map([["five", 5], ["two", 2]]);
+  const c = (worker_id: string, is_exempt = 0) => ({ worker_id, is_exempt });
+  it("no row: 0 for a regular worker, unknown (last) for one flagged exempt", () => {
+    const list = [c("exA", 1), c("five"), c("exB", 1), c("new"), c("two", 1)];
+    assert.deepEqual(list.sort((a, b) => compareShiftCount(a, b, counts)).map((x) => x.worker_id), ["new", "two", "five", "exA", "exB"]);
+  });
+  it("two unknowns, or no chart at all, compare equal (never NaN)", () => {
+    assert.equal(compareShiftCount(c("a", 1), c("b", 1), counts), 0);
+    assert.equal(compareShiftCount(c("a"), c("b"), undefined), 0);
   });
 });

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { randomUUID } from "crypto";
 import type { Database } from "better-sqlite3";
 import { ToolError } from "./errors";
-import { AI_VIEWS_VERSION } from "./views";
+import { AI_VIEWS_VERSION, EXEMPTION_EXPIRY_VIEWS_VERSION } from "./views";
 import { parseArgs, type RunCtx } from "./tools";
 import { QUERY_TOOL_MAP } from "./query-tools";
 import { chartSpecInputSchema, tableSpecInputSchema, chartFromResult, tableFromResult, type ChartSpec, type TableSpec } from "./render";
@@ -47,7 +47,7 @@ export interface SavedView {
   kind: "chart" | "table";
   spec: Record<string, unknown>;
   source: { tool: string; args: unknown };
-  /** Informational: AI_VIEWS_VERSION at save time. Staleness is decided per view on re-run. */
+  /** AI_VIEWS_VERSION at save time. Staleness is decided per view on re-run; it also selects the legacy is_exempt meaning (rerunSavedView). */
   schema_version: number;
   /** Row JSON couldn't be parsed; the view can only be deleted. */
   corrupt: boolean;
@@ -184,5 +184,7 @@ export function deleteSavedView(db: Database, id: string): boolean {
 /** Re-run the stored source (no LLM) and rebuild the spec with fresh rows. Throws OutdatedViewError / ToolError. */
 export async function rerunSavedView(view: SavedView, ctx: RunCtx): Promise<RerunResult> {
   if (view.corrupt) throw new OutdatedViewError("corrupt row");
-  return (await runView(view, ctx)).result;
+  // A view from before exemption expiry reads is_exempt as "currently exempt"; keep that true.
+  const legacyExempt = view.schema_version < EXEMPTION_EXPIRY_VIEWS_VERSION;
+  return (await runView(view, { ...ctx, legacyExempt })).result;
 }

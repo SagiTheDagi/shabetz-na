@@ -141,6 +141,9 @@ for (const sql of [
   // Original free-text snippet that produced the row ("חתונה של אחי"), shown to
   // the scheduler alongside the warning.
   "ALTER TABLE WorkerAvailability ADD COLUMN note TEXT",
+  // Exemption expiry, 'YYYY-MM-DD' inclusive, NULL = no expiry. Evaluated at
+  // read time (is_exempt is never auto-cleared). See src/lib/exemption.ts.
+  "ALTER TABLE Worker ADD COLUMN exemption_expires_at TEXT",
 ]) {
   try {
     db.exec(sql);

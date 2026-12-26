@@ -26,6 +26,12 @@ export interface Worker {
   password_hash: string | null;
   is_exempt: number;
   exemption_reason: string | null;
+  /**
+   * 'YYYY-MM-DD' inclusive last exempt day; null = no expiry. Raw is_exempt
+   * stays 1 after expiry — use isExemptOn()/exemptionState() from
+   * src/lib/exemption.ts for behaviour, never is_exempt alone.
+   */
+  exemption_expires_at: string | null;
   receives_shift_allocation: number;
   standing_constraints: string | null;
   notes: string | null;
@@ -140,6 +146,8 @@ export interface WorkerSuggestion extends WorkerWithRank {
   reserve_this_quarter: boolean;
   /** Name of the other-slot worker this one swapped roles with this quarter (recommended pair). */
   pair_partner_of: string | null;
+  /** 1 when the exemption applies on this shift's date (expiry-aware). Use instead of is_exempt. */
+  exempt_on_date: number;
   availability_status: AvailabilityStatus | null;
   eligibility_priority: number | null;
   is_eligible: boolean;
@@ -196,6 +204,7 @@ export interface PotentialWorker {
   team: string | null;
   is_exempt: number;
   exemption_reason: string | null;
+  exemption_expires_at: string | null;
   shifts: number;
   weekends: number;
 }

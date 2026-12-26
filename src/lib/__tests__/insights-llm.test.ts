@@ -18,6 +18,7 @@ import { ToolError } from "../insights/errors";
 import { ResultStore } from "../insights/result-store";
 import { executeQueryTool } from "../insights/tools";
 import { openReadonlyDb } from "../insights/readonly-db";
+import { rerunSavedView, type SavedView } from "../insights/saved";
 
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} != ${b}`);
 
@@ -194,7 +195,7 @@ describe("SQL runner (child process)", () => {
       CREATE TABLE Rank (rank_id TEXT PRIMARY KEY, name TEXT NOT NULL, display_order INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE ShiftType (shift_type_id TEXT PRIMARY KEY, name TEXT NOT NULL, display_order INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE Worker (worker_id TEXT PRIMARY KEY, name TEXT NOT NULL, rank_id TEXT NOT NULL, is_admin INTEGER DEFAULT 0,
-        password_hash TEXT, is_exempt INTEGER DEFAULT 0, receives_shift_allocation INTEGER DEFAULT 1,
+        password_hash TEXT, is_exempt INTEGER DEFAULT 0, exemption_expires_at TEXT, receives_shift_allocation INTEGER DEFAULT 1,
         is_archived INTEGER DEFAULT 0, release_date TEXT, branch TEXT, team TEXT);
       CREATE TABLE ShiftDate (shift_date_id TEXT PRIMARY KEY, quarter_id TEXT, date TEXT, shift_type_id TEXT, is_weekend INTEGER);
       CREATE TABLE ShiftAssignment (assignment_id TEXT, shift_date_id TEXT, worker_id TEXT, role TEXT, is_forced INTEGER,
@@ -207,6 +208,10 @@ describe("SQL runner (child process)", () => {
     applyInsightsSchema(w);
     const ins = w.prepare("INSERT INTO Worker (worker_id, name, rank_id) VALUES (?, ?, 'R1')");
     w.transaction(() => { for (let i = 0; i < 1500; i++) ins.run(String(i), `w${i}`); })();
+    // 1: permanent, 2: active, 3: expired
+    w.exec(`UPDATE Worker SET is_exempt = 1 WHERE worker_id IN ('1','2','3');
+            UPDATE Worker SET exemption_expires_at = '2999-01-01' WHERE worker_id = '2';
+            UPDATE Worker SET exemption_expires_at = '2000-01-01' WHERE worker_id = '3';`);
     w.close();
   });
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -246,6 +251,41 @@ describe("SQL runner (child process)", () => {
 
   it("the read-only connection refuses writes even if handed one", async () => {
     await assert.rejects(runSqlIsolated("DELETE FROM Worker", { dbPath: file }), ToolError);
+  });
+
+  it("saved SQL from before exemption expiry treats is_exempt as exempt today", async () => {
+    const ro = openReadonlyDb(file);
+    const rerun = async (sql: string, schema_version: number) => {
+      const view: SavedView = {
+        insight_id: "v", title: "t", question: "", kind: "table", spec: { title: "t" },
+        source: { tool: "run_readonly_sql", args: { sql } },
+        schema_version, corrupt: false, created_by: null, created_by_name: null, created_at: "",
+      };
+      return (await rerunSavedView(view, { db: ro })).spec as unknown as { data?: unknown[]; rows?: unknown[]; columns: { key: string }[] };
+    };
+    const rowsOf = (s: { data?: unknown[]; rows?: unknown[] }) => s.data ?? s.rows;
+    const count = "SELECT COUNT(*) AS n FROM ai_workers WHERE is_exempt = 1";
+    // the "today" expression the prompt gives the model passes the SQL guard
+    const live = await rerun("SELECT COUNT(*) AS n FROM ai_workers WHERE is_exempt = 1 AND (exemption_expires_at IS NULL OR exemption_expires_at >= date('now', '+2 hours'))", 3);
+    assert.deepEqual(rowsOf(live), [{ n: 2 }]);
+    const [old, current, qualified, cte, display, star] = await Promise.all([
+      rerun(count, 2),
+      rerun(count, 3),
+      rerun("SELECT COUNT(*) AS n FROM ai_workers WHERE ai_workers.is_exempt = 1", 2),
+      rerun("WITH e AS (SELECT worker_id FROM ai_workers w WHERE w.is_exempt = 1) SELECT COUNT(*) AS n FROM e", 2),
+      rerun("SELECT worker_id, is_exempt FROM ai_workers WHERE worker_id IN ('1','2','3','4') ORDER BY worker_id", 2),
+      rerun("SELECT * FROM ai_workers WHERE worker_id = '3'", 2),
+    ]);
+    ro.close();
+    assert.deepEqual(rowsOf(old), [{ n: 2 }]);
+    assert.deepEqual(rowsOf(current), [{ n: 3 }]);
+    assert.deepEqual(rowsOf(qualified), [{ n: 2 }]);
+    assert.deepEqual(rowsOf(cte), [{ n: 2 }]);
+    assert.deepEqual(rowsOf(display), [
+      { worker_id: "1", is_exempt: 1 }, { worker_id: "2", is_exempt: 1 },
+      { worker_id: "3", is_exempt: 0 }, { worker_id: "4", is_exempt: 0 },
+    ]);
+    assert.ok(!star.columns.some((c) => c.key === "exemption_expires_at"));
   });
 
   it("run_readonly_sql tool stores the result", async () => {

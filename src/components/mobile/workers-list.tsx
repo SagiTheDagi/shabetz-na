@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/mobile/avatar";
+import { ExemptionBadge } from "@/components/exemption-badge";
 import { BottomSheet } from "@/components/mobile/bottom-sheet";
 import {
   nextStatuses,
@@ -25,6 +26,7 @@ export interface MobileWorkerRow {
   phone: string | null;
   in_whatsapp_group?: number;
   is_exempt: number;
+  exemption_expires_at?: string | null;
   is_archived?: number;
 }
 
@@ -102,9 +104,13 @@ export function MobileWorkersList({
                 </span>
               </span>
               <span className="mr-auto flex flex-none gap-1.5">
-                {w.is_exempt === 1 && (
-                  <span className="text-[11px] px-2 py-1 rounded-md bg-[#3f2b2f] nocturne-error">פטור</span>
-                )}
+                <ExemptionBadge
+                  worker={w}
+                  className="text-[11px] px-2 py-1 rounded-md"
+                  activeClass="bg-[#3f2b2f] nocturne-error"
+                  expiredClass="bg-[#292b31] nocturne-text-tertiary"
+                  expiredText="פטור פג"
+                />
                 <span
                   className={`text-[11px] px-2 py-1 rounded-md ${
                     inWa ? "bg-[#1f2b28] nocturne-success" : "bg-[#3f2b2f] nocturne-error"

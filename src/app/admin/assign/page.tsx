@@ -28,6 +28,8 @@ import { toast } from "sonner";
 import { ForceAssignModal } from "@/components/force-assign-modal";
 import { ExportImageModal, type ExportRow } from "@/components/export-image-modal";
 import { WorkerDetailPopover } from "@/components/worker-detail-popover";
+import { activeExemptionLabel } from "@/lib/exemption";
+import { compareShiftCount } from "@/lib/justice-chart";
 import type { Quarter, AssignmentWarning } from "@/lib/types";
 import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -63,8 +65,12 @@ interface WorkerSuggestion {
   name: string;
   rank_id: string;
   rank_name: string;
+  /** Raw DB flag. Behaviour uses exempt_on_date. */
   is_exempt: number;
   exemption_reason: string | null;
+  exemption_expires_at: string | null;
+  /** Exempt on THIS shift's date (expiry-aware, computed in shift-rules.ts). */
+  exempt_on_date: number;
   receives_shift_allocation: number;
   branch: string | null;
   team: string | null;
@@ -164,10 +170,15 @@ function WorkerCard({
 
         {/* Row 2: status badges */}
         <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1.5 text-[11px]">
-          {worker.is_exempt === 1 && (
-            <span className="text-red-400 font-medium">פטור</span>
+          {worker.exempt_on_date === 1 && (
+            <span className="text-red-400 font-medium">{activeExemptionLabel(worker)}</span>
           )}
-          {!worker.is_eligible && worker.is_exempt === 0 && (
+          {worker.warnings
+            .filter((w) => w.type === "exempt_recently_expired")
+            .map((w) => (
+              <span key={w.type} className="text-amber-400">{w.message}</span>
+            ))}
+          {!worker.is_eligible && worker.exempt_on_date === 0 && (
             <span className="text-red-400">לא כשיר</span>
           )}
           {worker.availability_status === "prefer_work" && (
@@ -653,7 +664,7 @@ function WorkerPanel({
     let list = workers;
     const q = nameQuery.trim().toLowerCase();
     if (q) list = list.filter((w) => w.name.toLowerCase().includes(q));
-    if (!showExempt) list = list.filter((w) => w.is_exempt === 0);
+    if (!showExempt) list = list.filter((w) => w.exempt_on_date === 0);
     if (rankFilter.length > 0) list = list.filter((w) => rankFilter.includes(w.rank_name));
     if (branchFilter.length > 0) list = list.filter((w) => w.branch !== null && branchFilter.includes(w.branch));
     if (teamFilter.length > 0) list = list.filter((w) => w.team !== null && teamFilter.includes(w.team));
@@ -681,7 +692,7 @@ function WorkerPanel({
       let userSort = 0;
       if (sortKey === "name") userSort = a.name.localeCompare(b.name, "he");
       else if (sortKey === "days") userSort = (b.days_since_last_shift ?? -1) - (a.days_since_last_shift ?? -1);
-      else if (sortKey === "count") userSort = (justiceMap.get(a.worker_id) ?? 0) - (justiceMap.get(b.worker_id) ?? 0);
+      else if (sortKey === "count") userSort = compareShiftCount(a, b, justiceMap);
       if (userSort !== 0) return userSort;
 
       // 4th: days since last shift, descending (longer wait = higher priority)

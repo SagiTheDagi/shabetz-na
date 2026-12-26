@@ -15,14 +15,34 @@
  */
 import type { Database } from "better-sqlite3";
 import { getDb } from "../db";
+import { isIsoDate } from "../date-utils";
+import { exemptActiveSql } from "../exemption";
 import { weekendRuleSql } from "../weekend-rule";
 
-export const AI_VIEWS_VERSION = 2;
+// 3: ai_workers + list_reference(workers) gained exemption_expires_at.
+export const AI_VIEWS_VERSION = 3;
+/** First version whose SQL can tell an expired exemption from an active one. */
+export const EXEMPTION_EXPIRY_VIEWS_VERSION = 3;
+
+/**
+ * Runs already-guarded SQL saved before v3 against ai_workers as it was then:
+ * the old columns, with is_exempt = exempt on `todayIsoStr` (the raw flag stays
+ * 1 after expiry). The CTE shadows the view, so the saved SQL is unchanged.
+ */
+export function withLegacyExemptWorkers(guardedSql: string, todayIsoStr: string): string {
+  if (!isIsoDate(todayIsoStr)) throw new Error("bad date"); // inlined below: the SQL runner takes no parameters
+  const active = exemptActiveSql("w").replace("?", `'${todayIsoStr}'`);
+  return `WITH ai_workers AS (
+    SELECT w.worker_id, w.name, w.rank_id, w.rank_name, w.is_admin, ${active} AS is_exempt,
+           w.receives_shift_allocation, w.is_archived, w.release_date, w.branch, w.team
+    FROM main.ai_workers w)
+${guardedSql}`;
+}
 
 const VIEWS: Record<string, string> = {
   ai_workers: `
     SELECT w.worker_id, w.name, w.rank_id, r.name AS rank_name,
-           w.is_admin, w.is_exempt, w.receives_shift_allocation, w.is_archived,
+           w.is_admin, w.is_exempt, w.exemption_expires_at, w.receives_shift_allocation, w.is_archived,
            w.release_date, w.branch, w.team
     FROM Worker w JOIN Rank r ON r.rank_id = w.rank_id`,
   ai_shifts: `
@@ -47,7 +67,7 @@ export const AI_VIEW_NAMES = Object.keys(VIEWS);
 /** Every column each view may expose. The view security test enforces this. */
 export const AI_VIEW_COLUMN_ALLOWLIST: Record<string, readonly string[]> = {
   ai_workers: ["worker_id", "name", "rank_id", "rank_name", "is_admin", "is_exempt",
-    "receives_shift_allocation", "is_archived", "release_date", "branch", "team"],
+    "exemption_expires_at", "receives_shift_allocation", "is_archived", "release_date", "branch", "team"],
   ai_shifts: ["shift_date_id", "quarter_id", "date", "shift_type_id", "shift_type_name", "is_weekend", "is_weekend_date"],
   ai_assignments: ["assignment_id", "shift_date_id", "quarter_id", "date", "shift_type_id",
     "is_weekend", "is_weekend_date", "worker_id", "role", "is_forced", "assigned_by", "assigned_at"],

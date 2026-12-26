@@ -8,6 +8,7 @@ import {
   toDisplayDate,
   toIsoDate,
   toShortDate,
+  addDaysIso,
 } from "../date-utils";
 
 test("toIsoDate pads month and day", () => {
@@ -51,4 +52,11 @@ test("isWeekend is Thu-Sat only", () => {
 test("isIsoDate: real calendar dates only, no timezone, any 4-digit year", () => {
   for (const d of ["2026-02-28", "2024-02-29", "2000-02-29", "0099-01-01", "2026-12-31"]) assert.ok(isIsoDate(d), d);
   for (const d of ["2026-02-29", "1900-02-29", "2026-02-30", "2026-13-01", "2026-00-10", "2026-01-00", "2026-1-01", "26-01-01"]) assert.ok(!isIsoDate(d), d);
+});
+
+test("addDaysIso crosses month, year, leap day and DST changes", () => {
+  assert.equal(addDaysIso("2026-12-26", 30), "2027-01-25");
+  assert.equal(addDaysIso("2028-02-28", 1), "2028-02-29");
+  assert.equal(addDaysIso("2027-03-25", 2), "2027-03-27");
+  assert.equal(addDaysIso("2027-01-01", -1), "2026-12-31");
 });

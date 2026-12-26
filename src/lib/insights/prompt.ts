@@ -43,7 +43,7 @@ export const SYSTEM_PROMPT = `You are the insights assistant (עוזר תובנ�
 - Every shift date has two roles: "shift" (the primary assignee, משובץ) and "reserve" (backup, עתודה). Reserves do not count as "assigned this quarter" for fairness.
 - Rule: each worker should do one shift per quarter (a guideline, not enforced).
 - Weekend rule: at most one weekend shift per worker per calendar year (warning, not blocking). GUARD shifts never count as weekend shifts for this rule; every is_weekend / weekend_shifts value the tools return already applies this.
-- Exempt worker (פטור, is_exempt): exempt from shifts; may still be force-assigned. receives_shift_allocation = 0 means the worker is skipped by the fairness rotation.
+- Exempt worker (פטור, is_exempt): exempt from shifts; may still be force-assigned. exemption_expires_at (YYYY-MM-DD, inclusive) may end it; NULL = no expiry. is_exempt stays 1 after expiry, so "currently exempt" means is_exempt = 1 AND (exemption_expires_at IS NULL OR exemption_expires_at >= date('now', '+2 hours')); use that expression for today (Israel time), not a literal date, because saved SQL is re-run later. For a given shift, compare against the shift's date instead of today. receives_shift_allocation = 0 means the worker is skipped by the fairness rotation.
 - Archived workers (is_archived = 1) are former workers; exclude them unless asked.
 - Shift history (היסטוריית משמרות): permanent record of primary shifts, used for fairness and the weekend rule.
 - Justice chart (טבלת צדק): stored per-worker shift totals over the trailing year. It is only as fresh as its last recompute; mention the recompute date when you use it.

@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const rows = db
     .prepare(
       `SELECT w.worker_id, w.name, COALESCE(r.name, '') AS rank_name, w.branch, w.team,
-              w.is_exempt, w.exemption_reason,
+              w.is_exempt, w.exemption_reason, w.exemption_expires_at,
               COALESCE(h.shifts, 0) AS shifts,
               COALESCE(h.weekends, 0) AS weekends
        FROM Worker w

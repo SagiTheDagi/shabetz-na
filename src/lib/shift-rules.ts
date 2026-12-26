@@ -1,5 +1,7 @@
 import { getDb } from "./db";
 import { countsTowardWeekendRule, weekendRuleSql } from "./weekend-rule";
+import { exemptionState, exemptionRecentlyExpired } from "./exemption";
+import { toDisplayDate } from "./date-utils";
 import type {
   AssignmentWarning,
   Worker,
@@ -26,12 +28,16 @@ export function getWorkerWarnings(
     .get(shiftDateId) as ShiftDate | undefined;
   if (!shiftDate) return warnings;
 
-  // Check exempt
-  if (worker.is_exempt) {
+  // Exemption is evaluated against the SHIFT's date, not today (see
+  // src/lib/exemption.ts): exempt until Feb 15 → red for a Feb 10 shift,
+  // nothing (or amber "recently expired") for a Mar 1 shift.
+  const exState = exemptionState(worker, shiftDate.date);
+  if (exState === "active") {
+    const until = worker.exemption_expires_at ? ` (עד ${toDisplayDate(worker.exemption_expires_at)})` : "";
     warnings.push({
       type: "exempt",
       severity: "red",
-      message: `עובד פטור: ${worker.exemption_reason || "ללא סיבה"}`,
+      message: `עובד פטור: ${worker.exemption_reason || "ללא סיבה"}${until}`,
     });
   }
 
@@ -171,6 +177,20 @@ export function getWorkerWarnings(
     });
   }
 
+  // Informational, so last: the mobile row shows only the first non-red warning.
+  if (exState === "expired") {
+    const quarter = db
+      .prepare("SELECT start_date FROM Quarter WHERE quarter_id = ?")
+      .get(shiftDate.quarter_id) as { start_date: string } | undefined;
+    if (quarter && exemptionRecentlyExpired(worker, shiftDate.date, quarter.start_date)) {
+      warnings.push({
+        type: "exempt_recently_expired",
+        severity: "amber",
+        message: `פטור הסתיים ב-${toDisplayDate(worker.exemption_expires_at!)}${worker.exemption_reason ? ` (${worker.exemption_reason})` : ""}`,
+      });
+    }
+  }
+
   return warnings;
 }
 
@@ -179,8 +199,16 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
   name: string;
   rank_id: string;
   rank_name: string;
+  /** Raw DB flag (what the admin toggled). Do NOT use for behaviour — see exempt_on_date. */
   is_exempt: number;
   exemption_reason: string | null;
+  exemption_expires_at: string | null;
+  /**
+   * 1 when the exemption applies on THIS shift's date (flag set and the
+   * inclusive expiry is null or >= shift date). Assign UIs filter / sort /
+   * colour by this, not by is_exempt.
+   */
+  exempt_on_date: number;
   receives_shift_allocation: number;
   branch: string | null;
   team: string | null;
@@ -327,6 +355,8 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       rank_name: worker.rank_name,
       is_exempt: worker.is_exempt,
       exemption_reason: worker.exemption_reason,
+      exemption_expires_at: worker.exemption_expires_at,
+      exempt_on_date: exemptionState(worker, shiftDate.date) === "active" ? 1 : 0,
       receives_shift_allocation: worker.receives_shift_allocation,
       branch: worker.branch,
       team: worker.team,
@@ -353,8 +383,8 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     const aPair = a.pair_partner_of ? 0 : 1;
     const bPair = b.pair_partner_of ? 0 : 1;
     if (aPair !== bPair) return aPair - bPair;
-    // 1. Non-exempt before exempt
-    if (a.is_exempt !== b.is_exempt) return a.is_exempt - b.is_exempt;
+    // 1. Non-exempt before exempt (effective on this shift's date)
+    if (a.exempt_on_date !== b.exempt_on_date) return a.exempt_on_date - b.exempt_on_date;
     // 2. Eligible before ineligible
     if (a.is_eligible !== b.is_eligible) return a.is_eligible ? -1 : 1;
     // 3. Available before unavailable

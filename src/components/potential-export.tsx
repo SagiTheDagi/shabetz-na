@@ -36,6 +36,8 @@ import { Badge } from "@/components/ui/badge";
 import { ChevronUp, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import type { PotentialWorker, Quarter } from "@/lib/types";
+import { exemptionLabel, exemptionState, isExemptToday, todayIso } from "@/lib/exemption";
+import { toDisplayDate } from "@/lib/date-utils";
 
 const NO_BRANCH = "__none__";
 
@@ -156,7 +158,8 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
           cmp = a.weekends - b.weekends;
           break;
         case "is_exempt":
-          cmp = a.is_exempt - b.is_exempt;
+          // Effective state today; an expired exemption sorts with non-exempt.
+          cmp = Number(isExemptToday(a)) - Number(isExemptToday(b));
           break;
       }
       // Stable tie-breaker so equal rows keep a predictable order.
@@ -192,15 +195,20 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
       return;
     }
     const aoa = [
-      ['שם', 'מספר עובד', 'ענף', 'משמרות', 'סופ"ש', "פטור?", "סיבת פטור"],
+      ['שם', 'מספר עובד', 'ענף', 'משמרות', 'סופ"ש', "פטור?", "סיבת פטור", "תוקף פטור"],
       ...rows.map((w) => [
         w.name,
         w.worker_id,
         w.branch ?? "",
         w.shifts,
         w.weekends,
-        w.is_exempt ? "כן" : "לא",
+        // Effective today (matches the on-screen badge): expired -> "לא".
+        isExemptToday(w) ? "כן" : "לא",
         w.exemption_reason ?? "",
+        // Stored expiry; marked when already past. "" when not exempt / no expiry.
+        w.is_exempt && w.exemption_expires_at
+          ? toDisplayDate(w.exemption_expires_at) + (exemptionState(w, todayIso()) === "expired" ? " (פג)" : "")
+          : "",
       ]),
     ];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -325,9 +333,13 @@ export function PotentialExport({ open, onClose }: PotentialExportProps) {
                     <TableCell className="text-center">{w.shifts}</TableCell>
                     <TableCell className="text-center">{w.weekends}</TableCell>
                     <TableCell className="text-center">
-                      {w.is_exempt ? (
+                      {exemptionState(w, todayIso()) === "active" ? (
                         <Badge variant="destructive" className="text-xs">
-                          פטור
+                          {exemptionLabel(w, todayIso())}
+                        </Badge>
+                      ) : exemptionState(w, todayIso()) === "expired" ? (
+                        <Badge variant="outline" className="text-xs text-muted-foreground">
+                          {exemptionLabel(w, todayIso())}
                         </Badge>
                       ) : (
                         <span className="text-muted-foreground">—</span>

@@ -15,6 +15,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { buildChartData } from "../justice-chart";
 import { weekendRuleSql } from "../weekend-rule";
 import { isIsoDate } from "../date-utils";
+import { exemptActiveSql, todayIso } from "../exemption";
 import { ToolError } from "./errors";
 import type { ResultStore, Row, ResultSource } from "./result-store";
 
@@ -29,7 +30,10 @@ export interface ToolCtx {
 }
 
 /** What a query tool's run() may use: no store, so saved-view re-runs need none. */
-export type RunCtx = Pick<ToolCtx, "db" | "signal">;
+export type RunCtx = Pick<ToolCtx, "db" | "signal"> & {
+  /** View saved before exemption expiry existed: is_exempt means exempt today (see withLegacyExemptWorkers in views.ts). */
+  legacyExempt?: boolean;
+};
 
 export interface QueryOutput {
   columns: string[];
@@ -83,17 +87,17 @@ export const listReference = defineTool({
   schema: z.strictObject({
     kind: z.enum(["ranks", "shift_types", "quarters", "workers"]),
   }),
-  run({ kind }, { db }) {
+  run({ kind }, { db, legacyExempt }) {
     const sql = {
       ranks: "SELECT rank_id, name FROM Rank ORDER BY display_order, rank_id",
       shift_types: "SELECT shift_type_id, name FROM ShiftType ORDER BY display_order, shift_type_id",
       quarters: "SELECT quarter_id, start_date, end_date, status FROM Quarter ORDER BY quarter_id",
-      workers: `SELECT w.worker_id, w.name, r.name AS rank_name, w.is_exempt, w.is_archived
+      workers: `SELECT w.worker_id, w.name, r.name AS rank_name, ${legacyExempt ? `${exemptActiveSql("w")} AS is_exempt` : "w.is_exempt, w.exemption_expires_at"}, w.is_archived
                 FROM Worker w JOIN Rank r ON r.rank_id = w.rank_id
                 ORDER BY w.is_archived, w.name`,
     }[kind];
     const stmt = db.prepare(sql);
-    return { columns: stmt.columns().map((c) => c.name), rows: stmt.all() as Row[] };
+    return { columns: stmt.columns().map((c) => c.name), rows: stmt.all(...(legacyExempt && kind === "workers" ? [todayIso()] : [])) as Row[] };
   },
 });
 

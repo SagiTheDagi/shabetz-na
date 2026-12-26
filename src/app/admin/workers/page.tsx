@@ -21,6 +21,8 @@ import { useWorkersUrlState, useFilterOptions } from "@/lib/use-workers-url-stat
 import { useRouter } from "next/navigation";
 import { MobileWorkersList } from "@/components/mobile/workers-list";
 import { InspectorPanel, InspectorWorkerData } from "@/components/inspector-panel";
+import { ExemptionBadge } from "@/components/exemption-badge";
+import { isExemptToday } from "@/lib/exemption";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -143,7 +145,8 @@ function WorkersPageContent() {
     return {
       total: active.length,
       inWhatsapp: active.filter((w) => w.in_whatsapp_group === 1).length,
-      exempt: active.filter((w) => w.is_exempt === 1).length,
+      // Exempt = active TODAY (expired exemptions count as regular workers).
+      exempt: active.filter((w) => isExemptToday(w)).length,
     };
   }, [workers]);
 
@@ -393,17 +396,20 @@ function WorkersPageContent() {
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex justify-center gap-1.5">
-                      {worker.is_exempt === 1 && (
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-red-500/10 text-red-400 border border-red-500/20">
-                          פטור
-                        </span>
-                      )}
+                      {/* Expired exemption: worker is active; muted hint only. */}
+                      <ExemptionBadge
+                        worker={worker}
+                        hideExpired={worker.is_archived === 1}
+                        className="px-2 py-0.5 rounded text-[10px] border"
+                        activeClass="bg-red-500/10 text-red-400 border-red-500/20"
+                        expiredClass="bg-gray-500/10 text-gray-400 border-gray-500/20"
+                      />
                       {worker.is_archived === 1 && (
                         <span className="px-2 py-0.5 rounded text-[10px] bg-gray-500/10 text-gray-400 border border-gray-500/20">
                           ארכיון
                         </span>
                       )}
-                      {worker.is_exempt !== 1 && worker.is_archived !== 1 && (
+                      {!isExemptToday(worker) && worker.is_archived !== 1 && (
                         <span className="px-2 py-0.5 rounded text-[10px] bg-green-500/10 text-green-400 border border-green-500/20">
                           פעיל
                         </span>

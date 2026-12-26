@@ -8,10 +8,10 @@ import { getWorkerWarnings, getSortedWorkers } from "../shift-rules";
 let db: Database.Database;
 let seq = 0;
 
-function addWorker(id: string, o: Partial<{ rank: string; exempt: number; reason: string; branch: string | null; archived: number; name: string }> = {}) {
+function addWorker(id: string, o: Partial<{ rank: string; exempt: number; reason: string; expires: string | null; branch: string | null; archived: number; name: string }> = {}) {
   db.prepare(
-    "INSERT INTO Worker (worker_id, name, rank_id, is_exempt, exemption_reason, branch, is_archived) VALUES (?,?,?,?,?,?,?)"
-  ).run(id, o.name ?? `w${id}`, o.rank ?? "R1", o.exempt ?? 0, o.reason ?? null, o.branch ?? null, o.archived ?? 0);
+    "INSERT INTO Worker (worker_id, name, rank_id, is_exempt, exemption_reason, exemption_expires_at, branch, is_archived) VALUES (?,?,?,?,?,?,?,?)"
+  ).run(id, o.name ?? `w${id}`, o.rank ?? "R1", o.exempt ?? 0, o.reason ?? null, o.expires ?? null, o.branch ?? null, o.archived ?? 0);
 }
 function addShiftDate(id: string, date: string, o: { type?: string; weekend?: number; quarter?: string } = {}) {
   db.prepare("INSERT INTO ShiftDate VALUES (?,?,?,?,?)").run(id, o.quarter ?? "2026-Q3", date, o.type ?? "PATROL", o.weekend ?? 0);
@@ -40,6 +40,44 @@ beforeEach(() => {
     INSERT INTO Worker (worker_id,name,rank_id,is_admin) VALUES ('admin','admin','R1',1);
   `);
   addShiftDate("S1", "2026-07-10");
+});
+
+describe("exemption expiry (vs the SHIFT date, inclusive)", () => {
+  // S1 = 2026-07-10, quarter 2026-Q3 starts 2026-07-01.
+  it("expiry on/after shift date -> red exempt, message shows the date", () => {
+    addWorker("1", { exempt: 1, reason: "קורס", expires: "2026-07-10" });
+    const ex = getWorkerWarnings("1", "S1").find((w) => w.type === "exempt")!;
+    assert.equal(ex.severity, "red");
+    assert.match(ex.message, /10\/07\/2026/);
+  });
+  it("expired earlier in the same quarter -> amber exempt_recently_expired, no red", () => {
+    addWorker("1", { exempt: 1, reason: "קורס", expires: "2026-07-05" });
+    const ws = getWorkerWarnings("1", "S1");
+    assert.ok(!types(ws).includes("exempt"));
+    const a = ws.find((w) => w.type === "exempt_recently_expired")!;
+    assert.equal(a.severity, "amber");
+  });
+  it("expired in a previous quarter -> no exemption warning at all", () => {
+    addWorker("1", { exempt: 1, reason: "קורס", expires: "2026-06-30" });
+    assert.deepEqual(getWorkerWarnings("1", "S1"), []);
+  });
+  it("recently-expired comes after the other warnings (the mobile row shows only the first)", () => {
+    addWorker("1", { exempt: 1, reason: "קורס", expires: "2026-07-05" });
+    addShiftDate("S2", "2026-08-10");
+    db.prepare("INSERT INTO ShiftAssignment (assignment_id, shift_date_id, worker_id, role, assigned_by) VALUES ('A1','S2','1','shift','admin')").run();
+    assert.deepEqual(types(getWorkerWarnings("1", "S1")), ["already_assigned_quarter", "exempt_recently_expired"]);
+  });
+  it("getSortedWorkers: exempt_on_date drives sort; raw is_exempt preserved", () => {
+    addWorker("exp", { exempt: 1, reason: "r", expires: "2026-07-01" });
+    addWorker("act", { exempt: 1, reason: "r", expires: "2026-08-01" });
+    addWorker("ok");
+    const rows = getSortedWorkers("S1").filter((w) => w.worker_id !== "admin");
+    const byId = Object.fromEntries(rows.map((r) => [r.worker_id, r]));
+    assert.equal(byId.exp.is_exempt, 1);
+    assert.equal(byId.exp.exempt_on_date, 0);
+    assert.equal(byId.act.exempt_on_date, 1);
+    assert.equal(rows[rows.length - 1].worker_id, "act", "only the active exemption sinks");
+  });
 });
 
 describe("getWorkerWarnings", () => {

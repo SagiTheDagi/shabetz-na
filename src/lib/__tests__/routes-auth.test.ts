@@ -108,7 +108,7 @@ describe("/api/workers", () => {
     const w = await res.json();
     assert.equal(w.rank_name, "r");
     assert.equal(w.is_admin, 0);
-    assert.equal(w.password_hash, null);
+    assert.equal(w.has_password, false);
   });
   it("duplicate -> 409; unknown rank -> 400; missing name -> 400", async () => {
     assert.equal((await mk({ worker_id: "1", name: "x", rank_id: "R1" })).status, 409);
@@ -123,8 +123,9 @@ describe("/api/workers", () => {
     assert.equal(no.exemption_reason, null);
   });
   it("admin with password stores a hash, never the plaintext", async () => {
-    const w = await (await mk({ worker_id: "6", name: "a", rank_id: "R1", is_admin: true, password: "pw123456" })).json();
-    assert.ok(w.password_hash && w.password_hash !== "pw123456");
+    await mk({ worker_id: "6", name: "a", rank_id: "R1", is_admin: true, password: "pw123456" });
+    const hash = db.prepare("SELECT password_hash FROM Worker WHERE worker_id='6'").pluck().get();
+    assert.ok(hash && hash !== "pw123456");
   });
   it("PATCH partial update, 404 unknown, 400 empty / bad date / bad rank", async () => {
     const patch = (id: string, b: object) => call(worker.PATCH, json(b, "PATCH"), p(id));
@@ -144,6 +145,79 @@ describe("/api/workers", () => {
     assert.equal((await patch({ is_exempt: false })).status, 200);
     const w = db.prepare("SELECT is_exempt, exemption_reason FROM Worker WHERE worker_id='1'").get() as Record<string, unknown>;
     assert.deepEqual(w, { is_exempt: 0, exemption_reason: null });
+  });
+  it("exemption expiry: POST/PATCH/PUT validation and 'un-exempt clears expiry' invariant", async () => {
+    const patch = (b: object) => call(worker.PATCH, json(b, "PATCH"), p("1"));
+    const row = () => db.prepare("SELECT is_exempt, exemption_expires_at e FROM Worker WHERE worker_id='1'").get() as { is_exempt: number; e: string | null };
+    // POST stores it only when exempt; bad date -> 400
+    const created = await (await mk({ worker_id: "7", name: "x", rank_id: "R1", is_exempt: true, exemption_reason: "r", exemption_expires_at: "2027-02-15" })).json();
+    assert.equal(created.exemption_expires_at, "2027-02-15");
+    const plain = await (await mk({ worker_id: "8", name: "y", rank_id: "R1", exemption_expires_at: "2027-02-15" })).json();
+    assert.equal(plain.exemption_expires_at, null);
+    assert.equal((await mk({ worker_id: "9", name: "z", rank_id: "R1", is_exempt: true, exemption_reason: "r", exemption_expires_at: "2027-02-30" })).status, 400);
+    // expiry alone on a non-exempt worker -> 400
+    assert.equal((await patch({ exemption_expires_at: "2027-02-15" })).status, 400);
+    // exempt with expiry; past dates allowed
+    assert.equal((await patch({ is_exempt: true, exemption_reason: "r", exemption_expires_at: "2020-01-01" })).status, 200);
+    assert.equal(row().e, "2020-01-01");
+    // PATCH is_exempt without the key: PAST stored expiry dropped (re-asserting exempt)…
+    assert.equal((await patch({ is_exempt: true, exemption_reason: "r2" })).status, 200);
+    assert.equal(row().e, null);
+    // …FUTURE stored expiry kept (older callers don't wipe it)
+    await patch({ exemption_expires_at: "2999-01-01" });
+    assert.equal((await patch({ is_exempt: true, exemption_reason: "r3" })).status, 200);
+    assert.equal(row().e, "2999-01-01");
+    // expiry alone on an exempt worker; "" / null -> no expiry
+    assert.equal((await patch({ exemption_expires_at: "2027-03-31" })).status, 200);
+    assert.equal(row().e, "2027-03-31");
+    assert.equal((await patch({ exemption_expires_at: "" })).status, 200);
+    assert.equal(row().e, null);
+    // un-exempt clears it
+    await patch({ exemption_expires_at: "2027-03-31" });
+    assert.equal((await patch({ is_exempt: false })).status, 200);
+    assert.deepEqual(row(), { is_exempt: 0, e: null });
+    // PUT is full-replace: omitted key -> null
+    await patch({ is_exempt: true, exemption_reason: "r", exemption_expires_at: "2027-03-31" });
+    assert.equal((await call(worker.PUT, json({ name: "a", rank_id: "R1", is_exempt: true, exemption_reason: "r" }, "PUT"), p("1"))).status, 200);
+    assert.equal(row().e, null);
+  });
+  it("exemption expiry errors: bad dates rejected on PATCH/PUT without a partial write, 404 for unknown worker", async () => {
+    const patch = (id: string, b: object) => call(worker.PATCH, json(b, "PATCH"), p(id));
+    await patch("1", { is_exempt: true, exemption_reason: "r", exemption_expires_at: "2999-01-01" });
+    const row = () => db.prepare("SELECT is_exempt, exemption_expires_at e FROM Worker WHERE worker_id='1'").get();
+    for (const bad of ["2027-02-30", "15/02/2027", 20270215, "2027-2-5"]) {
+      assert.equal((await patch("1", { exemption_expires_at: bad })).status, 400, String(bad));
+      assert.equal((await patch("1", { name: "changed", is_exempt: true, exemption_reason: "r", exemption_expires_at: bad })).status, 400);
+      assert.equal((await call(worker.PUT, json({ name: "changed", rank_id: "R1", is_exempt: true, exemption_reason: "r", exemption_expires_at: bad }, "PUT"), p("1"))).status, 400);
+    }
+    assert.deepEqual(row(), { is_exempt: 1, e: "2999-01-01" });
+    assert.equal(db.prepare("SELECT COUNT(*) FROM Worker WHERE name='changed'").pluck().get(), 0);
+    assert.equal((await patch("nope", { exemption_expires_at: "2027-02-15" })).status, 404);
+    // archive toggle alone leaves the exemption untouched
+    assert.equal((await patch("1", { is_archived: true })).status, 200);
+    assert.deepEqual(row(), { is_exempt: 1, e: "2999-01-01" });
+  });
+  it("GET/POST/PUT never return password_hash, only has_password", async () => {
+    const seen = (w: Record<string, unknown>, has: boolean) => {
+      assert.ok(!("password_hash" in w));
+      assert.equal(w.has_password, has);
+    };
+    const res = await mk({ worker_id: "7", name: "boss", rank_id: "R1", is_admin: true, password: "pw123456" });
+    assert.equal(res.status, 201);
+    seen(await res.json(), true);
+    seen(await (await mk({ worker_id: "8", name: "plain", rank_id: "R1" })).json(), false);
+    const list = (await (await call(workers.GET, get())).json()) as Record<string, unknown>[];
+    seen(list.find((w) => w.worker_id === "7")!, true);
+    seen(list.find((w) => w.worker_id === "8")!, false);
+    assert.ok(list.every((w) => !("password_hash" in w)));
+    seen(await (await call(worker.PUT, json({ name: "boss2", rank_id: "R1", is_admin: true }, "PUT"), p("7"))).json(), true);
+  });
+  it("GET include_exempt=false hides only exemptions active today", async () => {
+    db.exec(`INSERT INTO Worker (worker_id,name,rank_id,is_exempt,exemption_reason,exemption_expires_at) VALUES
+      ('e1','perm','R1',1,'r',NULL),('e2','future','R1',1,'r','2999-01-01'),('e3','expired','R1',1,'r','2000-01-01')`);
+    const ids = ((await (await call(workers.GET, get())).json()) as { worker_id: string }[]).map((w) => w.worker_id);
+    assert.ok(!ids.includes("e1") && !ids.includes("e2"));
+    assert.ok(ids.includes("e3"));
   });
   it("PUT replaces fields, 404 unknown; DELETE archives (soft)", async () => {
     const put = (id: string, b: object) => call(worker.PUT, json(b, "PUT"), p(id));
@@ -185,6 +259,14 @@ describe("/api/assignments POST", () => {
     await post({ shift_date_id: "SD1", worker_id: "2", role: "reserve" });
     assert.equal(count("ShiftAssignment"), 2);
     assert.equal(count("ShiftHistory"), 1);
+  });
+  it("exemption is checked against the shift date: expired assigns normally, active needs force", async () => {
+    const { date } = db.prepare("SELECT date FROM ShiftDate WHERE shift_date_id='SD1'").get() as { date: string };
+    const set = (exp: string) => db.prepare("UPDATE Worker SET is_exempt=1, exemption_reason='x', exemption_expires_at=? WHERE worker_id='1'").run(exp);
+    set(date);
+    assert.equal((await post({ shift_date_id: "SD1", worker_id: "1" })).status, 422);
+    set("2000-01-01");
+    assert.equal((await post({ shift_date_id: "SD1", worker_id: "1" })).status, 200);
   });
   it("red warning blocks with 422 unless forced; forced needs a reason", async () => {
     db.exec("UPDATE Worker SET is_exempt=1, exemption_reason='x' WHERE worker_id='1'");

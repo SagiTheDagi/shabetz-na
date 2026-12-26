@@ -18,6 +18,8 @@ import { resolveDbPath } from "../db";
 import { ToolError } from "./errors";
 import { guardSql, SQL_ROW_LIMIT } from "./sql-guard";
 import { defineTool, type QueryOutput } from "./tools";
+import { withLegacyExemptWorkers } from "./views";
+import { todayIso } from "../exemption";
 import type { Row } from "./result-store";
 
 export const SQL_TIMEOUT_MS = 3000;
@@ -128,7 +130,7 @@ export const runReadonlySql = defineTool({
   name: "run_readonly_sql",
   description:
     "Fallback when no domain tool fits: one read-only SQLite SELECT over these views only: " +
-    "ai_workers(worker_id, name, rank_id, rank_name, is_admin, is_exempt, receives_shift_allocation, is_archived, release_date, branch, team), " +
+    "ai_workers(worker_id, name, rank_id, rank_name, is_admin, is_exempt, exemption_expires_at, receives_shift_allocation, is_archived, release_date, branch, team), " +
     "ai_shifts(shift_date_id, quarter_id, date, shift_type_id, shift_type_name, is_weekend, is_weekend_date), " +
     "ai_assignments(assignment_id, shift_date_id, quarter_id, date, shift_type_id, is_weekend, is_weekend_date, worker_id, role, is_forced, assigned_by, assigned_at), " +
     "ai_availability(worker_id, quarter_id, date, status, source), " +
@@ -137,9 +139,9 @@ export const runReadonlySql = defineTool({
     "Booleans are 0/1, dates are 'YYYY-MM-DD' text. Give every output column a distinct name (AS). " +
     "Max 1000 rows, 3 s. No recursive CTEs.",
   schema: sqlSchema,
-  async run({ sql }, { db, signal }) {
+  async run({ sql }, { db, signal, legacyExempt }) {
     const guarded = guardSql(sql, db);
-    const res = await runSqlIsolated(guarded, { dbPath: db.name, signal });
+    const res = await runSqlIsolated(legacyExempt ? withLegacyExemptWorkers(guarded, todayIso()) : guarded, { dbPath: db.name, signal });
     const out: QueryOutput = { columns: res.columns, rows: res.rows };
     if (res.truncated) out.note = "Result was truncated (row or size limit). Aggregate in SQL instead of listing rows.";
     return out;

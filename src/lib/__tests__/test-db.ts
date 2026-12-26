@@ -17,7 +17,7 @@ const SCHEMA = `
   CREATE TABLE Worker (
     worker_id TEXT PRIMARY KEY, name TEXT NOT NULL, rank_id TEXT NOT NULL REFERENCES Rank(rank_id),
     is_admin INTEGER NOT NULL DEFAULT 0, password_hash TEXT,
-    is_exempt INTEGER NOT NULL DEFAULT 0, exemption_reason TEXT,
+    is_exempt INTEGER NOT NULL DEFAULT 0, exemption_reason TEXT, exemption_expires_at TEXT,
     receives_shift_allocation INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     standing_constraints TEXT, notes TEXT, release_date TEXT,

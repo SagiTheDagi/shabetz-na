@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSelectedQuarter } from "@/lib/selected-quarter";
 import { toast } from "sonner";
 import { DateChip } from "@/components/mobile/date-chip";
+import { EXPIRING_SOON_DAYS, exemptionExpiringSoon, isExemptToday, todayIso } from "@/lib/exemption";
+import { toDisplayDate } from "@/lib/date-utils";
 
 interface WorkerInfo {
   worker_id: string;
@@ -13,6 +15,8 @@ interface WorkerInfo {
   phone: string | null;
   in_whatsapp_group: number;
   is_exempt: number;
+  exemption_reason: string | null;
+  exemption_expires_at: string | null;
 }
 
 interface ShiftTypeProgress {
@@ -43,6 +47,8 @@ interface DashboardStats {
   notInWhatsappGroup: number;
   workersNotInWhatsapp: WorkerInfo[];
   progressByType: ShiftTypeProgress[];
+  /** Exempt today and expiring within EXPIRING_SOON_DAYS (src/lib/exemption.ts), soonest first. */
+  expiringExemptions: WorkerInfo[];
 }
 
 // Nocturne stat card component
@@ -100,6 +106,7 @@ export default function AdminDashboard() {
     workersNotInWhatsapp: [],
     progressByType: [],
     nextOpen: [],
+    expiringExemptions: [],
   });
 
   async function markJoined(workerId: string) {
@@ -135,7 +142,12 @@ export default function AdminDashboard() {
         quarters.find((q: { quarter_id: string }) => q.quarter_id === quarterId)?.quarter_id ??
         quarters[0]?.quarter_id ??
         null;
-      const exemptWorkers = workers.filter((w) => w.is_exempt).length;
+      // Exempt = active today; expired exemptions count as regular workers.
+      const exemptWorkers = workers.filter((w) => isExemptToday(w)).length;
+      const today = todayIso();
+      const expiringExemptions = workers
+        .filter((w) => exemptionExpiringSoon(w, today))
+        .sort((a, b) => a.exemption_expires_at!.localeCompare(b.exemption_expires_at!));
       
       // WhatsApp stats
       const inWhatsappGroup = workers.filter((w) => w.in_whatsapp_group === 1).length;
@@ -210,6 +222,7 @@ export default function AdminDashboard() {
         workersNotInWhatsapp,
         progressByType,
         nextOpen,
+        expiringExemptions,
       });
     }
 
@@ -370,6 +383,33 @@ export default function AdminDashboard() {
               <span className="mr-auto text-lg text-[#5c6070]">‹</span>
             </Link>
           ))}
+        </section>
+      )}
+
+      {/* Exemptions expiring within EXPIRING_SOON_DAYS (src/lib/exemption.ts) */}
+      {stats.expiringExemptions.length > 0 && (
+        <section className="rounded-lg flex flex-col gap-3 py-4 px-[18px] nocturne-surface">
+          <div className="flex items-baseline gap-2.5">
+            <h3 className="text-[15px] font-medium m-0">פטורים שמסתיימים בקרוב</h3>
+            <span className="text-[11.5px] nocturne-text-muted">
+              {EXPIRING_SOON_DAYS} הימים הקרובים · {stats.expiringExemptions.length} עובדים
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {stats.expiringExemptions.map((worker) => (
+              <Link
+                key={worker.worker_id}
+                href={`/admin/workers/${encodeURIComponent(worker.worker_id)}`}
+                className="flex items-center gap-2.5 py-2 px-3 rounded-lg bg-white/[0.02] hover:bg-white/5"
+              >
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[13px] truncate">{worker.name}</span>
+                  <span className="text-[11px] nocturne-text-muted truncate">{worker.exemption_reason ?? worker.rank_name}</span>
+                </div>
+                <span className="text-[11px] mr-auto nocturne-warning font-sans">עד {toDisplayDate(worker.exemption_expires_at!)}</span>
+              </Link>
+            ))}
+          </div>
         </section>
       )}
 

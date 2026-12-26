@@ -1,3 +1,5 @@
+import { isIsoDate } from "./date-utils";
+
 export function validateString(
   value: unknown,
   fieldName: string,
@@ -37,6 +39,17 @@ export function validateBoolean(value: unknown): number {
   if (value === true || value === 1 || value === "true") return 1;
   if (value === false || value === 0 || value === "false" || value === undefined) return 0;
   return 0;
+}
+
+/**
+ * Exemption expiry: null/undefined/"" → null (no expiry), else must be a real
+ * 'YYYY-MM-DD' date. Past dates are allowed on purpose (record-keeping).
+ * See src/lib/exemption.ts.
+ */
+export function validateExemptionExpiry(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || !isIsoDate(value)) throw new ValidationError("תאריך תפוגת פטור לא תקין");
+  return value;
 }
 
 export class ValidationError extends Error {

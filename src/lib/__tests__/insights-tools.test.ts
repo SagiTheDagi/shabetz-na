@@ -197,10 +197,21 @@ describe("domain tools", () => {
     }
   });
 
+  it("list_reference(workers) for a view saved before expiry existed: old columns, is_exempt = exempt today", async () => {
+    const [id] = db.prepare("SELECT worker_id FROM Worker").pluck().all() as string[];
+    db.prepare("UPDATE Worker SET is_exempt = 1, exemption_expires_at = '2000-01-01' WHERE worker_id = ?").run(id);
+    const flag = async (legacyExempt: boolean) => {
+      const out = await listReference.run({ kind: "workers" }, { db, legacyExempt });
+      return { columns: out.columns, value: out.rows.find((r) => r.worker_id === id)!.is_exempt };
+    };
+    assert.deepEqual(await flag(true), { columns: ["worker_id", "name", "rank_name", "is_exempt", "is_archived"], value: 0 });
+    assert.equal((await flag(false)).value, 1);
+    assert.equal((await listReference.run({ kind: "ranks" }, { db, legacyExempt: true })).columns[0], "rank_id");
+  });
   it("result shape: result_id, columns, row_count, preview ≤ 20", async () => {
     const res = await run(listReference, { kind: "workers" });
     assert.match(res.result_id, /^r_/);
-    assert.deepEqual(res.columns, ["worker_id", "name", "rank_name", "is_exempt", "is_archived"]);
+    assert.deepEqual(res.columns, ["worker_id", "name", "rank_name", "is_exempt", "exemption_expires_at", "is_archived"]);
     assert.equal(res.row_count, 4);
     assert.equal(res.preview.length, 4);
     assert.deepEqual(store.get(res.result_id)!.source, { tool: "list_reference", args: { kind: "workers" } });

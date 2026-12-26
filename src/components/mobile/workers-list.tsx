@@ -9,7 +9,6 @@ import {
   nextStatuses,
   STATUS_OPTIONS,
   WorkerStatus,
-  workerStatus,
   applyFilters,
   activeFilterCount,
   toggleValue,
@@ -42,12 +41,9 @@ export function MobileWorkersList({
   const { filters, update, reset } = filterApi;
   const [sheet, setSheet] = useState(false);
 
-  // Count in the "הכל" chip reflects the status selection only
-  const active = useMemo(
-    () => workers.filter((w) => filters.statuses.includes(workerStatus(w))),
-    [workers, filters.statuses]
-  );
-  const missing = active.filter((w) => w.in_whatsapp_group !== 1).length;
+  // Chip counts follow every filter except whatsapp, which the chips themselves set
+  const matching = useMemo(() => applyFilters(workers, { ...filters, whatsapp: "all" }), [workers, filters]);
+  const missing = matching.filter((w) => w.in_whatsapp_group !== 1).length;
   // "לא בוואטסאפ" has its own header chip; "בקבוצה" doesn't, so it counts toward the "סינון" badge
   const advancedCount = activeFilterCount(filters) - (filters.whatsapp === "out" ? 1 : 0);
   const toggleStatus = (s: WorkerStatus) => update({ statuses: nextStatuses(filters.statuses, s) });
@@ -74,7 +70,7 @@ export function MobileWorkersList({
         />
         <div className="flex gap-1.5">
           <button className={chip(filters.whatsapp === "all")} onClick={() => update({ whatsapp: "all" })}>
-            הכל · {active.length}
+            הכל · {matching.length}
           </button>
           <button className={chip(filters.whatsapp === "out")} onClick={() => update({ whatsapp: "out" })}>
             לא בוואטסאפ · {missing}

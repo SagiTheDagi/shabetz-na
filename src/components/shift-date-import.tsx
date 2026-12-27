@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { QUARTER_ID_MAX } from "@/lib/quarter-id";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -146,7 +147,7 @@ export function ShiftDateImport() {
     });
     if (res.ok) {
       toast.success("רבעון נוצר");
-      setSelectedQuarter(newQuarterId);
+      setSelectedQuarter((await res.json()).quarter_id); // the server trims the id
       setShowNewQuarter(false);
       loadData();
     } else {
@@ -215,21 +216,26 @@ export function ShiftDateImport() {
           </div>
 
           {showNewQuarter && (
-            <div className="flex gap-2 items-end border-t pt-4">
-              <div className="space-y-1">
-                <Label>מזהה (2026-Q3)</Label>
-                <Input value={newQuarterId} onChange={(e) => setNewQuarterId(e.target.value)} placeholder="2026-Q3" className="w-32" />
+            <>
+              <div className="flex gap-2 items-end border-t pt-4">
+                <div className="space-y-1">
+                  <Label>מזהה (<bdi dir="ltr">2026-Q3</bdi> או <bdi dir="ltr">2026-Q3-New</bdi>)</Label>
+                  <Input dir="ltr" value={newQuarterId} onChange={(e) => setNewQuarterId(e.target.value)} placeholder="2026-Q3" maxLength={QUARTER_ID_MAX} className="w-48" />
+                </div>
+                <div className="space-y-1">
+                  <Label>תחילה</Label>
+                  <Input type="date" value={newStartDate} onChange={(e) => setNewStartDate(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>סיום</Label>
+                  <Input type="date" value={newEndDate} onChange={(e) => setNewEndDate(e.target.value)} />
+                </div>
+                <Button onClick={handleCreateQuarter}>צור</Button>
               </div>
-              <div className="space-y-1">
-                <Label>תחילה</Label>
-                <Input type="date" value={newStartDate} onChange={(e) => setNewStartDate(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <Label>סיום</Label>
-                <Input type="date" value={newEndDate} onChange={(e) => setNewEndDate(e.target.value)} />
-              </div>
-              <Button onClick={handleCreateQuarter}>צור</Button>
-            </div>
+              <p className="text-xs text-muted-foreground">
+                רבעון עם סיומת הוא טיוטה: המשמרות בו לא נספרות בהיסטוריה, במגבלת סופי השבוע ובטבלת הצדק.
+              </p>
+            </>
           )}
         </CardContent>
       </Card>

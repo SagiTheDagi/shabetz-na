@@ -54,7 +54,7 @@ export interface WorkerQuarterNote {
 }
 
 export interface Quarter {
-  quarter_id: string; // format: 2026-Q1
+  quarter_id: string; // format: 2026-Q1 or 2026-Q1-New (see quarter-id.ts)
   start_date: string;
   end_date: string;
   status: "draft" | "in_progress" | "published";

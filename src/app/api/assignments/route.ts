@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { withApiErrors } from "@/lib/api-helpers";
 import { getWorkerWarnings } from "@/lib/shift-rules";
+import { isDraftQuarter } from "@/lib/quarter-id";
 import { countsTowardWeekendRule } from "@/lib/weekend-rule";
 import { v4 as uuid } from "uuid";
 
@@ -107,7 +108,7 @@ export const POST = withApiErrors(async (req: Request) => {
     role
   );
 
-  if (role === "shift") {
+  if (role === "shift" && !isDraftQuarter(shiftDate.quarter_id)) {
     const historyId = uuid();
     db.prepare(
       `INSERT OR REPLACE INTO ShiftHistory (history_id, worker_id, quarter_id, shift_date_id, was_weekend)

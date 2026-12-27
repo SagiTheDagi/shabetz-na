@@ -142,6 +142,22 @@ describe("getWorkerWarnings", () => {
     assert.deepEqual(getWorkerWarnings("1", "WG"), [], "GUARD exempt");
     assert.deepEqual(getWorkerWarnings("1", "S1"), [], "weekday shift not limited");
   });
+  it("a draft (suffixed) quarter: its weekends count only within itself, real ones count in it", () => {
+    addWorker("1");
+    db.exec("INSERT INTO Quarter VALUES ('2026-Q3-New','2026-07-01','2026-09-30','draft',datetime('now'))");
+    addShiftDate("N1", "2026-08-07", { weekend: 1, quarter: "2026-Q3-New" });
+    addShiftDate("W1", "2026-09-04", { weekend: 1 });
+    addShiftDate("N2", "2026-08-14", { weekend: 1, quarter: "2026-Q3-New" });
+    db.exec("INSERT INTO Quarter VALUES ('2026-Q3-B','2026-07-01','2026-09-30','draft',datetime('now'))");
+    addShiftDate("B1", "2026-08-21", { weekend: 1, quarter: "2026-Q3-B" });
+    assign("N1", "1");
+    assert.deepEqual(getWorkerWarnings("1", "W1"), [], "draft does not affect the real quarter");
+    assert.deepEqual(getWorkerWarnings("1", "B1"), [], "nor another draft");
+    assert.deepEqual(types(getWorkerWarnings("1", "N2")), ["already_assigned_quarter", "weekend_limit"], "within the draft");
+    db.exec("DELETE FROM ShiftAssignment");
+    assign("W1", "1");
+    assert.deepEqual(types(getWorkerWarnings("1", "N1")), ["weekend_limit"], "a real weekend counts in the draft");
+  });
   it("weekend limit counts unpublished assignments in the same year, excluding the shift itself", () => {
     addWorker("1");
     addShiftDate("W1", "2026-08-07", { weekend: 1 });

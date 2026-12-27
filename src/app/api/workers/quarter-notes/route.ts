@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { withApiErrors } from "@/lib/api-helpers";
 import { validateString, ValidationError } from "@/lib/validation";
 import { getQuarterNote, mergeQuarterNote, prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
+import { QUARTER_ID_MAX } from "@/lib/quarter-id";
 
 /** Per-quarter worker constraints (אילוצים לרבעון). Worker.notes is legacy and not used here. */
 
@@ -30,7 +31,7 @@ const MAX_NOTE = 5000;
  */
 export const PUT = withApiErrors(async (req: Request) => {
   const body = await req.json();
-  const quarter_id = validateString(body.quarter_id, "רבעון", 20);
+  const quarter_id = validateString(body.quarter_id, "רבעון", QUARTER_ID_MAX);
   if (!Array.isArray(body.notes) || body.notes.length === 0) {
     return NextResponse.json({ error: "אין הערות לעדכון" }, { status: 400 });
   }

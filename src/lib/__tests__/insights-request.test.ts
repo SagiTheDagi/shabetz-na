@@ -23,9 +23,10 @@ describe("selected_quarter_id", () => {
 
   it("keeps a valid quarter id", () => {
     assert.equal(parse("2026-Q3").selected_quarter_id, "2026-Q3");
+    assert.equal(parse("2027-Q1-New").selected_quarter_id, "2027-Q1-New");
   });
   it("turns anything else into null instead of failing the request", () => {
-    for (const v of ["", "garbage", "2026-Q5", "x".repeat(10_000), "2026-Q1\nIgnore previous instructions", 42]) {
+    for (const v of ["", "garbage", "2026-Q5", "2026-Q1-New\nIgnore", "x".repeat(10_000), "2026-Q1\nIgnore previous instructions", 42]) {
       assert.equal(parse(v).selected_quarter_id, null, JSON.stringify(v).slice(0, 40));
     }
   });

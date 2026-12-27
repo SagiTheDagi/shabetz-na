@@ -1,3 +1,4 @@
+import { draftQuarterSql } from "./quarter-id";
 import { getDb } from "./db";
 import { countsTowardWeekendRule, weekendRuleSql } from "./weekend-rule";
 import { exemptionState, exemptionRecentlyExpired } from "./exemption";
@@ -129,15 +130,17 @@ export function getWorkerWarnings(
       .get(workerId, `${year}-%`) as { count: number };
 
     // Assignments not yet in ShiftHistory (current, unpublished work) count too.
+    // A draft quarter's assignments count only within that draft.
     const pendingWeekend = db
       .prepare(
         `SELECT COUNT(*) as count FROM ShiftAssignment sa
          JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
          WHERE sa.worker_id = ? AND sa.role = 'shift' AND ${weekendRuleSql("sd")} = 1
          AND sd.date LIKE ?
-         AND sd.shift_date_id != ?`
+         AND sd.shift_date_id != ?
+         AND (NOT ${draftQuarterSql("sd.quarter_id")} OR sd.quarter_id = ?)`
       )
-      .get(workerId, `${year}-%`, shiftDateId) as { count: number };
+      .get(workerId, `${year}-%`, shiftDateId, shiftDate.quarter_id) as { count: number };
 
     if (weekendCount.count + pendingWeekend.count > 0) {
       warnings.push({

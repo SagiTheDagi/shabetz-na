@@ -272,6 +272,22 @@ describe("domain tools", () => {
     assert.equal((await rowsOf(weekendShiftsPerWorker, { year: 2026 })).find((r) => r.worker_id === "3")!.weekend_shifts, 0);
   });
 
+  it("a draft (suffixed) quarter shows only when asked for by id", async () => {
+    db.exec(`INSERT INTO Quarter (quarter_id,start_date,end_date,status) VALUES ('2026-Q1-New','2026-01-01','2026-03-31','draft');
+             INSERT INTO ShiftDate VALUES ('n1','2026-Q1-New','2026-01-09','OFFICER',1);
+             INSERT INTO ShiftAssignment (assignment_id,shift_date_id,worker_id,assigned_by,role) VALUES ('an','n1','2','1','shift');
+             INSERT INTO WorkerAvailability (availability_id,worker_id,quarter_id,date,status) VALUES ('vn','1','2026-Q1-New','2026-01-09','unavailable');`);
+    assert.deepEqual((await rowsOf(quarterCoverage, { quarter_id: "2026-Q1-New" })).map((r) => r.date), ["2026-01-09"]);
+    assert.equal((await rowsOf(quarterCoverage, { quarter_id: "2026-Q1" })).length, 3);
+    const shifts = await rowsOf(shiftsPerWorker, { quarter_id: "2026-Q1-New" });
+    assert.deepEqual(shifts.filter((r) => Number(r.shifts) > 0).map((r) => r.worker_id), ["2"]);
+    assert.deepEqual((await rowsOf(availabilitySummary, { quarter_id: "2026-Q1-New", group_by: "date" })).map((r) => r.date), ["2026-01-09"]);
+    assert.equal((await rowsOf(weekendShiftsPerWorker, { year: 2026 })).find((r) => r.worker_id === "2")!.weekend_shifts, 0);
+    const all = await rowsOf(shiftsPerWorker, { from: "2026-01-01" });
+    assert.equal(all.find((r) => r.worker_id === "2")!.shifts, 0, "not in totals across quarters");
+    await assert.rejects(run(quarterCoverage, { quarter_id: "2026-Q1-Nope" }), ToolError);
+  });
+
   it("weekend_shifts_per_worker: counts primaries without history (JSON import), once", async () => {
     // imported weekend primary for worker 3, no history row; reserve and GUARD imports don't count
     db.exec(`INSERT INTO ShiftDate VALUES ('s6','2026-Q1','2026-02-05','OFFICER',1),('s7','2026-Q1','2026-02-12','GUARD',1);

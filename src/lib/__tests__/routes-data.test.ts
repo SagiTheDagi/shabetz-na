@@ -167,6 +167,17 @@ describe("/api/export", () => {
     assert.deepEqual(again.worker_availability, data.worker_availability);
     assert.deepEqual(again.assignments.map((a: { worker_id: string; role: string }) => [a.worker_id, a.role]), [["1", "shift"]]);
   });
+  it("round trip of a suffixed (Hebrew) quarter leaves the plain quarter alone", async () => {
+    const id = "2026-Q1-טיוטה";
+    db.prepare("INSERT INTO Quarter VALUES (?,'2026-01-01','2026-03-31','draft',datetime('now'))").run(id);
+    db.prepare("INSERT INTO ShiftDate VALUES ('b',?,'2026-01-07','GUARD',1)").run(id);
+    const data = await (await call(exp.GET, get(`quarter_id=${encodeURIComponent(id)}`))).json();
+    assert.deepEqual(data.shift_dates.map((s: { shift_date_id: string }) => s.shift_date_id), ["b"]);
+    const res = await call(exp.POST, json(data));
+    assert.equal((await res.json()).quarter_id, id);
+    assert.equal(count("ShiftDate", "quarter_id='2026-Q1'"), 1);
+    assert.equal(count("ShiftAssignment"), 1);
+  });
   it("quarter notes: exported, restored on import, and not wiped by re-importing the quarter row", async () => {
     db.exec("INSERT INTO WorkerQuarterNote (worker_id,quarter_id,notes) VALUES ('1','2026-Q1','1-3/2')");
     const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
@@ -326,6 +337,15 @@ describe("/api/workers/potential", () => {
       INSERT INTO ShiftHistory VALUES ('h1','1','2026-Q1','s1',1),('h2','1','2026-Q1','s2',0);
       INSERT INTO ShiftHistory VALUES ('h3','2','2026-Q4','s1',1)`);
     const rows = await (await call(potential.GET, get("quarter_id=2026-Q1"))).json();
+    assert.deepEqual(rows.map((r: { worker_id: string; shifts: number; weekends: number }) => [r.worker_id, r.shifts, r.weekends]), [["1", 2, 1], ["2", 0, 0]]);
+  });
+  it("a draft (suffixed) quarter counts its own primary assignments, GUARD not as weekend", async () => {
+    db.exec(`INSERT INTO Worker (worker_id,name,rank_id) VALUES ('1','a','R1'),('2','b','R2');
+      INSERT INTO Quarter VALUES ('2026-Q1-New','2026-01-01','2026-03-31','draft',datetime('now'));
+      INSERT INTO ShiftDate VALUES ('n1','2026-Q1-New','2026-01-08','PATROL',1),('n2','2026-Q1-New','2026-01-09','GUARD',1),('s1','2026-Q1','2026-01-08','PATROL',1);
+      INSERT INTO ShiftAssignment (assignment_id,shift_date_id,worker_id,assigned_by,role) VALUES
+        ('a1','n1','1','9','shift'),('a2','n2','1','9','shift'),('a3','n1','2','9','reserve'),('a4','s1','2','9','shift')`);
+    const rows = await (await call(potential.GET, get("quarter_id=2026-Q1-New"))).json();
     assert.deepEqual(rows.map((r: { worker_id: string; shifts: number; weekends: number }) => [r.worker_id, r.shifts, r.weekends]), [["1", 2, 1], ["2", 0, 0]]);
   });
 });

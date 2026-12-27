@@ -89,11 +89,26 @@ describe("/api/quarters", () => {
     assert.equal((await res.json()).status, "draft");
     assert.equal((await (await call(quarters.GET)).json()).length, 2);
   });
+  it("accepts a suffix after the quarter", async () => {
+    for (const q of ["2027-Q1-New", "2027-Q1-טיוטה", "2027-Q1-v_2-b", "2027-Q1-abcdefghijkl"]) {
+      assert.equal((await mk({ quarter_id: q, start_date: "2027-01-01", end_date: "2027-03-31" })).status, 201, q);
+    }
+  });
+  it("trims the id and returns the stored one", async () => {
+    const res = await mk({ quarter_id: " 2027-Q1-New ", start_date: "2027-01-01", end_date: "2027-03-31" });
+    assert.equal(res.status, 201);
+    assert.equal((await res.json()).quarter_id, "2027-Q1-New");
+  });
+  it("lists newest first; same start date -> plain id before its suffixed copy, whatever the creation order", async () => {
+    for (const q of ["2027-Q1-New", "2027-Q1"]) await mk({ quarter_id: q, start_date: "2027-01-01", end_date: "2027-03-31" });
+    const list = await (await call(quarters.GET)).json();
+    assert.deepEqual(list.map((q: { quarter_id: string }) => q.quarter_id), ["2027-Q1", "2027-Q1-New", "2026-Q1"]);
+  });
   it("duplicate -> 409", async () => {
     assert.equal((await mk({ quarter_id: "2026-Q1", start_date: "a", end_date: "b" })).status, 409);
   });
   it("bad id format / missing fields -> 400", async () => {
-    for (const q of ["2026-Q5", "2026Q1", "26-Q1", "2026-q1"]) {
+    for (const q of ["2026-Q5", "2026Q1", "26-Q1", "2026-q1", "2026-Q5-New", "2026-Q1-", "2026-Q1New", "2026-Q1-a b", "2026-Q1-a/b", "2026-Q1-abcdefghijklm"]) {
       assert.equal((await mk({ quarter_id: q, start_date: "a", end_date: "b" })).status, 400, q);
     }
     assert.equal((await mk({ quarter_id: "2026-Q2", end_date: "b" })).status, 400);
@@ -232,6 +247,16 @@ describe("/api/workers", () => {
 });
 
 describe("/api/workers/quarter-notes", () => {
+  it("a suffixed quarter of the maximum length keeps its own notes", async () => {
+    await asUser("9", true);
+    const long = "2026-Q1-abcdefghijkl";
+    db.prepare("INSERT INTO Quarter VALUES (?,'2026-01-01','2026-03-31','draft',datetime('now'))").run(long);
+    for (const [quarter_id, notes] of [["2026-Q1", "plain"], [long, "suffixed"]]) {
+      assert.equal((await call(qnotes.PUT, json({ quarter_id, notes: [{ worker_id: "1", notes }] }, "PUT"))).status, 200, quarter_id);
+    }
+    const rows = await (await call(qnotes.GET, get(`quarter_id=${long}`))).json();
+    assert.deepEqual(rows.map((r: { notes: string }) => r.notes), ["suffixed"]);
+  });
   const put = (b: object) => call(qnotes.PUT, json(b, "PUT"));
   it("upserts per quarter, empty deletes, GET filters by quarter/worker", async () => {
     db.exec("INSERT INTO Quarter VALUES ('2026-Q2','2026-04-01','2026-06-30','draft',datetime('now'))");
@@ -298,6 +323,18 @@ describe("/api/assignments POST", () => {
     assert.equal(a.assigned_by, "9");
     assert.equal(a.role, "shift");
     assert.equal(count("ShiftHistory"), 1);
+  });
+  it("draft (suffixed) quarter: assign, reassign and delete work without touching history", async () => {
+    db.exec(`INSERT INTO Quarter VALUES ('2026-Q1-New','2026-01-01','2026-03-31','draft',datetime('now'));
+      INSERT INTO ShiftDate VALUES ('N1','2026-Q1-New','2026-01-10','GUARD',0)`);
+    await post({ shift_date_id: "SD1", worker_id: "1" });
+    assert.equal((await post({ shift_date_id: "N1", worker_id: "1" })).status, 200);
+    assert.equal((await post({ shift_date_id: "N1", worker_id: "2" })).status, 200);
+    assert.equal(count("ShiftAssignment"), 2);
+    const quartersInHistory = () => db.prepare("SELECT quarter_id FROM ShiftHistory").pluck().all();
+    assert.deepEqual(quartersInHistory(), ["2026-Q1"]);
+    assert.equal((await call(assignments.DELETE, get("shift_date_id=N1&role=shift"))).status, 200);
+    assert.deepEqual(quartersInHistory(), ["2026-Q1"]);
   });
   it("reassigning replaces the previous worker and their history", async () => {
     await post({ shift_date_id: "SD1", worker_id: "1" });

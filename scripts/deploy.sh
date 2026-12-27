@@ -26,9 +26,9 @@ for arg in "$@"; do
     *) echo "unknown option: $arg" >&2; echo "usage: $0 [--no-backup] [--migrate [--notes-quarter=2026-Q3]]" >&2; exit 2 ;;
   esac
 done
-# Goes into a remote shell command: allow only the quarter id format.
+# Goes into a remote shell command: allow only the quarter id format (same as src/lib/quarter-id.ts).
 if [[ -n "$NOTES_QUARTER" ]]; then
-  [[ "$NOTES_QUARTER" =~ ^[0-9]{4}-Q[1-4]$ ]] || { echo "bad --notes-quarter: $NOTES_QUARTER (expected e.g. 2026-Q3)" >&2; exit 2; }
+  [[ "$NOTES_QUARTER" =~ ^[0-9]{4}-Q[1-4](-[A-Za-z0-9א-ת_-]{1,12})?$ ]] || { echo "bad --notes-quarter: $NOTES_QUARTER (expected e.g. 2026-Q3 or 2026-Q3-New)" >&2; exit 2; }
   (( MIGRATE )) || { echo "--notes-quarter needs --migrate" >&2; exit 2; }
 fi
 

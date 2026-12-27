@@ -35,6 +35,7 @@ import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getStoredQuarter, setStoredQuarter, subscribeQuarter } from "@/lib/selected-quarter";
 import { HEBREW_DAYS, HEBREW_MONTHS, toShortDate, hebrewDayName, toIsoDate } from "@/lib/date-utils";
+import { quarterStartMonth } from "@/lib/quarter-id";
 import { useIsMobile } from "@/lib/use-media";
 import { countsTowardWeekendRule } from "@/lib/weekend-rule";
 import { MobileAssign } from "@/components/mobile/mobile-assign";
@@ -72,12 +73,6 @@ function getSeverityBorderClass(warnings: AssignmentWarning[]) {
     { red: "border-r-red-500", amber: "border-r-amber-500", orange: "border-r-orange-500", green: "border-r-green-500" }[max] ??
     "border-r-green-500"
   );
-}
-
-function getQuarterStartMonth(quarterId: string): { year: number; month: number } {
-  const match = quarterId.match(/^(\d{4})-Q(\d)$/);
-  if (!match) return { year: new Date().getFullYear(), month: 0 };
-  return { year: parseInt(match[1]), month: (parseInt(match[2]) - 1) * 3 };
 }
 
 // ---- Worker Card (shared visual) ----
@@ -1084,7 +1079,7 @@ export default function AssignPage() {
   if (selectedQuarter !== prevQuarter) {
     setPrevQuarter(selectedQuarter);
     if (selectedQuarter) {
-      setCalendarMonth(getQuarterStartMonth(selectedQuarter));
+      setCalendarMonth(quarterStartMonth(selectedQuarter) ?? { year: new Date().getFullYear(), month: 0 });
       setSelectedShiftId(null);
       setSelectedRole("shift");
       setWorkers([]);
@@ -1324,7 +1319,7 @@ export default function AssignPage() {
                 setStoredQuarter(v);
               }}
             >
-              <SelectTrigger className="w-36">
+              <SelectTrigger className="min-w-36">
                 <SelectValue placeholder="רבעון" />
               </SelectTrigger>
               <SelectContent>

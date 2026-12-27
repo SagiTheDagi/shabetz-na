@@ -137,12 +137,12 @@ export default function WorkerPage() {
     <div className="flex flex-col gap-5">
       {/* Quarter selector */}
       {quarters.length > 1 && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {quarters.map((q) => (
             <button
               key={q.quarter_id}
               onClick={() => setSelectedQuarter(q.quarter_id)}
-              className={`h-8 px-3 text-xs rounded-lg transition-colors border ${
+              className={`h-8 px-3 text-xs whitespace-nowrap rounded-lg transition-colors border ${
                 selectedQuarter === q.quarter_id 
                   ? "bg-primary border-primary text-primary-foreground" 
                   : "bg-transparent nocturne-border nocturne-text"

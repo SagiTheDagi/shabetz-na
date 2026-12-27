@@ -16,6 +16,7 @@ import { buildChartData } from "../justice-chart";
 import { weekendRuleSql } from "../weekend-rule";
 import { isIsoDate } from "../date-utils";
 import { exemptActiveSql, todayIso } from "../exemption";
+import { QUARTER_ID_RE, draftQuarterSql } from "../quarter-id";
 import { ToolError } from "./errors";
 import type { ResultStore, Row, ResultSource } from "./result-store";
 
@@ -60,7 +61,7 @@ export interface QueryToolResult {
 }
 
 const isoDate = z.string().refine(isIsoDate, "expected a real YYYY-MM-DD date");
-const quarterId = z.string().regex(/^\d{4}-Q[1-4]$/, "expected e.g. 2026-Q1");
+const quarterId = z.string().regex(QUARTER_ID_RE, "expected e.g. 2026-Q1 or 2026-Q1-New");
 
 /**
  * Checks a tool's run() against its own schema here, at the definition, then
@@ -105,6 +106,7 @@ export const shiftsPerWorker = defineTool({
   name: "shifts_per_worker",
   description:
     "Count assignments per active (non-archived) worker, including workers with zero. " +
+    "Draft quarters (suffixed ids) count only when quarter_id names one. " +
     "Filters: quarter_id, date range (from/to inclusive), shift_type_id, role ('shift' = primary, " +
     "'reserve' = backup, 'any'; default 'shift'). Columns: worker_id, name, rank_name, shifts (matching the filters), " +
     "weekend_shifts (within the same filters, only primary shifts that count toward the weekend rule: never reserves or GUARD).",
@@ -119,6 +121,7 @@ export const shiftsPerWorker = defineTool({
     const conds: string[] = [];
     const params: (string | number)[] = [];
     if (quarter_id) { conds.push("sd.quarter_id = ?"); params.push(quarter_id); }
+    else conds.push(`NOT ${draftQuarterSql("sd.quarter_id")}`);
     if (from) { conds.push("sd.date >= ?"); params.push(from); }
     if (to) { conds.push("sd.date <= ?"); params.push(to); }
     if (shift_type_id) { conds.push("sd.shift_type_id = ?"); params.push(shift_type_id); }
@@ -151,7 +154,7 @@ export const weekendShiftsPerWorker = defineTool({
   description:
     "Weekend shifts per active worker in a year, counted like the weekend rule: weekend shifts in the permanent " +
     "history for quarters of that year, plus primary assignments on weekend dates of that year that have no " +
-    "history row yet (GUARD excluded). Includes workers with zero. Columns: worker_id, name, rank_name, weekend_shifts.",
+    "history row yet (GUARD and draft quarters excluded). Includes workers with zero. Columns: worker_id, name, rank_name, weekend_shifts.",
   schema: z.strictObject({
     year: z.number().int().min(2000).max(2100),
   }),
@@ -173,6 +176,7 @@ export const weekendShiftsPerWorker = defineTool({
            SELECT sa.assignment_id, sa.worker_id
            FROM ShiftAssignment sa JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
            WHERE sa.role = 'shift' AND ${weekendRuleSql("sd")} = 1 AND sd.date LIKE ?
+             AND NOT ${draftQuarterSql("sd.quarter_id")}
              AND NOT EXISTS (SELECT 1 FROM ShiftHistory sh2
                              WHERE sh2.worker_id = sa.worker_id AND sh2.shift_date_id = sa.shift_date_id)
          ) h ON h.worker_id = w.worker_id

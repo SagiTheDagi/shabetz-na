@@ -28,6 +28,30 @@ describe("newStandingLines", () => {
     assert.deepEqual(newStandingLines("מעדיף לעבוד בימי שני", "ימי שני לימודים"), ["מעדיף לעבוד בימי שני"]);
     assert.deepEqual(newStandingLines("בלי ימי חמישי", "מעדיף לעבוד בימי חמישי"), ["בלי ימי חמישי"]);
   });
+  it("a marker applies to the whole comma-separated weekday list", () => {
+    const work = "מעדיף לעבוד בימי ראשון, שני";
+    assert.deepEqual(newStandingLines("בלי ימי שני", work), ["בלי ימי שני"]);
+    assert.deepEqual(newStandingLines("מעדיף לעבוד בימי ראשון ושני", work), []);
+    assert.deepEqual(newStandingLines("לא זמין בימי שני", "לא יכול בימי ראשון, שני"), []);
+  });
+  it("a part with its own wording keeps its own sense", () => {
+    assert.deepEqual(newStandingLines("בלי שבתות", "מעדיף לעבוד בימי חמישי, בלי שבתות"), []);
+    assert.deepEqual(newStandingLines("בלי ימי שני", "מעדיף לעבוד בימי ראשון, ימי שני לימודים"), []);
+    assert.deepEqual(newStandingLines("בלי ימי שני", "מעדיף לעבוד בימי ראשון\nשני"), []);
+  });
+  it("identical mixed text is not new again", () => {
+    const mixed = "מעדיף לעבוד בימי שני, בלי שבתות";
+    assert.deepEqual(newStandingLines(mixed, `קודם\n${mixed}`), []);
+  });
+  it("text found only as the negated 'לא ...' does not count as existing", () => {
+    assert.deepEqual(newStandingLines("זמין בערב", "לא זמין בערב"), ["זמין בערב"]);
+    assert.deepEqual(newStandingLines("זמין בערב", "לא זמין בערב\nזמין בערב"), []);
+  });
+  it("negated wording is a restriction", () => {
+    assert.deepEqual(newStandingLines("מעדיף לעבוד בימי שני", "לא מעדיף לעבוד בימי שני"), ["מעדיף לעבוד בימי שני"]);
+    assert.deepEqual(newStandingLines("לא רוצה לעבוד בימי שני", "ימי שני לימודים"), []);
+    assert.deepEqual(newStandingLines("לא פנוי בימי שני", "ימי שני לימודים"), []);
+  });
   it("a different weekday is new", () => {
     assert.deepEqual(newStandingLines("בלי ימי שלישי", "ימי שני לימודים"), ["בלי ימי שלישי"]);
   });

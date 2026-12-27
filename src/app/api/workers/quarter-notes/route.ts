@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { withApiErrors } from "@/lib/api-helpers";
 import { validateString, ValidationError } from "@/lib/validation";
-import { prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
+import { getQuarterNote, mergeQuarterNote, prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
 
-/** Per-quarter worker notes. Worker.notes holds the permanent notes. */
+/** Per-quarter worker constraints (אילוצים לרבעון). Worker.notes is legacy and not used here. */
 
 export async function GET(req: NextRequest) {
   const quarterId = req.nextUrl.searchParams.get("quarter_id");
@@ -23,8 +23,10 @@ export async function GET(req: NextRequest) {
 const MAX_NOTE = 5000;
 
 /**
- * Body: { quarter_id, notes: [{ worker_id, notes }] }. Upserts each item in one
- * transaction. An empty or null note deletes that worker's note for the quarter.
+ * Body: { quarter_id, notes: [{ worker_id, notes }], append? }. Upserts each item
+ * in one transaction. An empty or null note deletes that worker's note for the
+ * quarter. With `append: true` (imports) the text is added to the existing note
+ * instead of replacing it, and an empty one changes nothing.
  */
 export const PUT = withApiErrors(async (req: Request) => {
   const body = await req.json();
@@ -41,7 +43,8 @@ export const PUT = withApiErrors(async (req: Request) => {
   const items = (body.notes as unknown[]).map((raw) => {
     const item = (raw ?? {}) as { worker_id?: unknown; notes?: unknown };
     const worker_id = validateString(item.worker_id, "מספר עובד", 50);
-    const text = typeof item.notes === "string" ? item.notes.trim() : "";
+    const sent = typeof item.notes === "string" ? item.notes.trim() : "";
+    const text = body.append === true ? mergeQuarterNote(getQuarterNote(db, worker_id, quarter_id), sent) : sent;
     if (text.length > MAX_NOTE) throw new ValidationError(`הערה ארוכה מדי (עד ${MAX_NOTE} תווים)`);
     return { worker_id, notes: text };
   });

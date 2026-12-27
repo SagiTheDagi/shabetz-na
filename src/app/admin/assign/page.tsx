@@ -30,7 +30,7 @@ import { ExportImageModal, type ExportRow } from "@/components/export-image-moda
 import { WorkerDetailPopover } from "@/components/worker-detail-popover";
 import { activeExemptionLabel } from "@/lib/exemption";
 import { compareShiftCount } from "@/lib/justice-chart";
-import type { Quarter, AssignmentWarning } from "@/lib/types";
+import type { Quarter, AssignmentWarning, WorkerSuggestion } from "@/lib/types";
 import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getStoredQuarter, setStoredQuarter, subscribeQuarter } from "@/lib/selected-quarter";
@@ -58,39 +58,6 @@ interface AssignmentRow {
   worker_branch: string | null;
   is_forced: number;
   role: "shift" | "reserve";
-}
-
-interface WorkerSuggestion {
-  worker_id: string;
-  name: string;
-  rank_id: string;
-  rank_name: string;
-  /** Raw DB flag. Behaviour uses exempt_on_date. */
-  is_exempt: number;
-  exemption_reason: string | null;
-  exemption_expires_at: string | null;
-  /** Exempt on THIS shift's date (expiry-aware, computed in shift-rules.ts). */
-  exempt_on_date: number;
-  receives_shift_allocation: number;
-  branch: string | null;
-  team: string | null;
-  phone: string | null;
-  standing_constraints: string | null;
-  quarter_notes: string | null;
-  release_date: string | null;
-  warnings: AssignmentWarning[];
-  days_since_last_shift: number | null;
-  assigned_this_quarter: boolean;
-  reserve_this_quarter: boolean;
-  /** Name of the other-slot worker this one swapped roles with this quarter. */
-  pair_partner_of: string | null;
-  availability_status: string | null;
-  /** Free text reason for availability constraint (from form import). */
-  availability_note: string | null;
-  /** Source of the availability row: worker | form_import | admin. */
-  availability_source: string | null;
-  is_eligible: boolean;
-  eligibility_priority: number | null;
 }
 
 // ---- Helpers ----

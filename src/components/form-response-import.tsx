@@ -679,7 +679,7 @@ export function FormResponseImport() {
       }
     }
 
-    // This quarter's text replaces the worker's existing text for the quarter.
+    // Added to the worker's existing text for the quarter (append, below).
     for (const [workerId, texts] of quarterTextsByWorker) {
       const unique = Array.from(new Set(texts));
       quarterNotesPayload.push({ worker_id: workerId, notes: unique.join(QUARTER_NOTE_SEPARATOR) });
@@ -710,7 +710,7 @@ export function FormResponseImport() {
     // Parts that failed. The import goes on with the rest, but then it isn't
     // reported as a success and the rows stay on screen so it can be re-run
     // (re-running is safe: standing lines already added are skipped, the
-    // quarter text and the dates are replaced, not added again).
+    // quarter text already there is skipped, and the dates are replaced).
     const failures: string[] = [];
 
     try {
@@ -728,7 +728,7 @@ export function FormResponseImport() {
         const res = await fetch("/api/workers/quarter-notes", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quarter_id: selectedQuarter, notes: quarterNotesPayload }),
+          body: JSON.stringify({ quarter_id: selectedQuarter, notes: quarterNotesPayload, append: true }),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => null);

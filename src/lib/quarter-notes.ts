@@ -10,6 +10,27 @@ import type { Database } from "better-sqlite3";
 /** Joins texts from several sources into one quarter note. */
 export const QUARTER_NOTE_SEPARATOR = "\n---\n";
 
+/**
+ * Adds imported text to a worker's existing note without losing what's there.
+ * A section that is already in the note is skipped, so re-running an import
+ * changes nothing.
+ */
+export function mergeQuarterNote(existing: string | null | undefined, text: string): string {
+  const sections: string[] = [];
+  for (const raw of [existing ?? "", text].flatMap((t) => t.split(QUARTER_NOTE_SEPARATOR))) {
+    const section = raw.trim();
+    if (section && !sections.includes(section)) sections.push(section);
+  }
+  return sections.join(QUARTER_NOTE_SEPARATOR);
+}
+
+export function getQuarterNote(db: Database, workerId: string, quarterId: string): string | null {
+  const row = db
+    .prepare("SELECT notes FROM WorkerQuarterNote WHERE worker_id = ? AND quarter_id = ?")
+    .get(workerId, quarterId) as { notes: string } | undefined;
+  return row?.notes ?? null;
+}
+
 export function quarterExists(db: Database, quarterId: string): boolean {
   return !!db.prepare("SELECT 1 FROM Quarter WHERE quarter_id = ?").get(quarterId);
 }

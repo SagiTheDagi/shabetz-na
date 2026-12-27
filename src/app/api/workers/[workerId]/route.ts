@@ -6,24 +6,15 @@ import { toPublicWorker } from "@/lib/public-worker";
 import type { WorkerWithRank } from "@/lib/types";
 import { todayIso } from "@/lib/exemption";
 import { validateString, validateOptionalString, validateBoolean, validateExemptionExpiry } from "@/lib/validation";
+import { parseWorkerBody } from "@/lib/worker-body";
 
 type Params = { params: Promise<{ workerId: string }> };
 
 export const PUT = withApiErrors(async (req: NextRequest, { params }: Params) => {
   const { workerId } = await params;
   const body = await req.json();
-  const name = validateString(body.name, "שם עובד", 100);
-  const rank_id = validateString(body.rank_id, "דרגה", 20);
-  const is_admin = validateBoolean(body.is_admin);
-  const is_exempt = validateBoolean(body.is_exempt);
-  const exemption_reason = is_exempt
-    ? validateString(body.exemption_reason, "סיבת פטור", 500)
-    : null;
-  // PUT is a full replace: missing exemption_expires_at → no expiry. Un-exempt clears it.
-  const exemption_expires_at = is_exempt ? validateExemptionExpiry(body.exemption_expires_at) : null;
-  const receives_shift_allocation = validateBoolean(body.receives_shift_allocation ?? true);
-  const branch = validateOptionalString(body.branch, "ענף", 100);
-  const team = validateOptionalString(body.team, "צוות", 100);
+  const { name, rank_id, is_admin, is_exempt, exemption_reason, exemption_expires_at, receives_shift_allocation, branch, team } =
+    parseWorkerBody(body);
 
   const db = getDb();
 

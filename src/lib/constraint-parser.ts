@@ -101,20 +101,24 @@ export interface ParseOptions {
 
 // ---- Polarity markers (order matters: most specific first) ----
 
+// The positive markers below must not match when negated ("לא רוצה לעבוד");
+// the negated forms are listed under the negative markers.
 const POSITIVE_MARKERS: RegExp[] = [
-  /אשמח\s+לשמור/,
-  /אשמח\s+לקחת/,
-  /מעדיף\s+לעבוד/,
-  /רוצה\s+לעבוד/,
-  /מעוניין\s+לעבוד/,
+  /(?<!לא\s+)אשמח\s+לשמור/,
+  /(?<!לא\s+)אשמח\s+לקחת/,
+  /(?<!לא\s+)מעדיף\s+לעבוד/,
+  /(?<!לא\s+)רוצה\s+לעבוד/,
+  /(?<!לא\s+)מעוניין\s+לעבוד/,
 ];
 
 /** "I'm free" is the ABSENCE of a constraint, not a request. Suppresses chips. */
-const AVAILABLE_MARKERS: RegExp[] = [/פנוי/, /אני\s+זמין/];
+const AVAILABLE_MARKERS: RegExp[] = [/(?<!לא\s+)פנוי/, /אני\s+זמין/];
 
 const NEGATIVE_SOFT_MARKERS: RegExp[] = [
   /עדיף\s+שלא/,
   /מעדיף\s+לא/,
+  /לא\s+מעדיף\s+לעבוד/,
+  /לא\s+אשמח\s+(?:לשמור|לקחת)/,
   /אם\s+אפשר\s+לא/,
   /אשמח\s+להתחשבות/,
   /יהיה\s+קשה/,
@@ -124,6 +128,8 @@ const NEGATIVE_HARD_MARKERS: RegExp[] = [
   /לא\s+אוכל/,
   /לא\s+יכול/,
   /לא\s+זמין/,
+  /לא\s+פנוי/,
+  /לא\s+(?:רוצה|מעוניין)\s+לעבוד/,
   /לא\s+אהיה/,
   /תאריכים\s+שלא/,
   /אילוצ/,

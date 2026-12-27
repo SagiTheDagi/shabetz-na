@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { todayIso } from "@/lib/exemption";
-import { prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
+import { getQuarterNote, mergeQuarterNote, prepareQuarterNoteUpsert, quarterExists } from "@/lib/quarter-notes";
 
 interface WorkerRow {
   worker_id: string;
@@ -140,11 +140,11 @@ export async function POST(req: Request) {
         created.push(row.worker_id);
       }
 
-      // Same COALESCE rule as the worker fields: an empty cell keeps what's there.
+      // Added to what's there (the form import and manual edits write here too).
       const note = typeof row.notes === "string" ? row.notes.trim() : "";
       if (note) {
         if (quarterId) {
-          upsertQuarterNote.run(row.worker_id, quarterId, note);
+          upsertQuarterNote.run(row.worker_id, quarterId, mergeQuarterNote(getQuarterNote(db, row.worker_id, quarterId), note));
           quarterNotes++;
         } else {
           notesSkipped++;

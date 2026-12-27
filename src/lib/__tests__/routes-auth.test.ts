@@ -262,6 +262,19 @@ describe("/api/workers/quarter-notes", () => {
     assert.equal((await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "x".repeat(5001) }] })).status, 400);
     assert.equal(count("WorkerQuarterNote"), 0);
   });
+  it("append: adds to the existing note, skips text already there, empty changes nothing", async () => {
+    const one = () => (db.prepare("SELECT notes FROM WorkerQuarterNote WHERE worker_id='1'").get() as { notes: string } | undefined)?.notes;
+    const append = (notes: string) => put({ quarter_id: "2026-Q1", append: true, notes: [{ worker_id: "1", notes }] });
+    await append("ידני 11-3/2");
+    assert.equal(one(), "ידני 11-3/2"); // nothing there yet
+    await append("1-3/2");
+    assert.equal(one(), "ידני 11-3/2\n---\n1-3/2"); // part of a longer text isn't "already there"
+    await append("1-3/2\n---\nחדש");
+    await append(" ");
+    assert.equal(one(), "ידני 11-3/2\n---\n1-3/2\n---\nחדש");
+    assert.equal((await append("x".repeat(4990))).status, 400); // the limit applies to the combined text
+    assert.equal(one(), "ידני 11-3/2\n---\n1-3/2\n---\nחדש");
+  });
   it("deleting the quarter cascades its notes", async () => {
     await put({ quarter_id: "2026-Q1", notes: [{ worker_id: "1", notes: "a" }] });
     db.exec("DELETE FROM ShiftDate WHERE quarter_id='2026-Q1'; DELETE FROM Quarter WHERE quarter_id='2026-Q1'");
@@ -298,6 +311,19 @@ describe("/api/assignments POST", () => {
     await post({ shift_date_id: "SD1", worker_id: "2", role: "reserve" });
     assert.equal(count("ShiftAssignment"), 2);
     assert.equal(count("ShiftHistory"), 1);
+  });
+  it("second reserve in the quarter needs force; a second shift does not", async () => {
+    db.exec("INSERT INTO ShiftDate SELECT 'SD-B', quarter_id, date(date, '+7 days'), shift_type_id, 0 FROM ShiftDate WHERE shift_date_id='SD1'");
+    db.exec("UPDATE ShiftDate SET is_weekend = 0");
+    assert.equal((await post({ shift_date_id: "SD1", worker_id: "1", role: "reserve" })).status, 200);
+    // re-saving the same slot is not "already a reserve"
+    assert.equal((await post({ shift_date_id: "SD1", worker_id: "1", role: "reserve" })).status, 200);
+    const blocked = await post({ shift_date_id: "SD-B", worker_id: "1", role: "reserve" });
+    assert.equal(blocked.status, 422);
+    assert.ok((await blocked.json()).warnings.some((w: { type: string }) => w.type === "already_reserve_quarter"));
+    assert.equal((await post({ shift_date_id: "SD-B", worker_id: "1", role: "reserve", is_forced: true, force_reason: "x" })).status, 200);
+    assert.equal((await post({ shift_date_id: "SD1", worker_id: "2" })).status, 200);
+    assert.equal((await post({ shift_date_id: "SD-B", worker_id: "2" })).status, 200);
   });
   it("exemption is checked against the shift date: expired assigns normally, active needs force", async () => {
     const { date } = db.prepare("SELECT date FROM ShiftDate WHERE shift_date_id='SD1'").get() as { date: string };

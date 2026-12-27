@@ -126,7 +126,7 @@ export function WorkerImport({ quarterId }: { quarterId: string | null }) {
         </code>
         <p>
           {quarterId ? (
-            <>עמודת ההערות תישמר כ<strong>אילוצים לרבעון {quarterId}</strong> (תא ריק לא מוחק אילוץ קיים).</>
+            <>עמודת ההערות תישמר כ<strong>אילוצים לרבעון {quarterId}</strong> (מתווספת לטקסט הקיים; תא ריק לא משנה דבר).</>
           ) : (
             <span className="text-amber-500">לא נבחר רבעון בסרגל העליון — עמודת ההערות לא תיובא.</span>
           )}

@@ -7,7 +7,7 @@ import { BottomSheet } from "@/components/mobile/bottom-sheet";
 import { DateChip, monthLabel } from "@/components/mobile/date-chip";
 import { Avatar } from "@/components/mobile/avatar";
 import { ToggleRow } from "@/components/mobile/toggle-row";
-import type { AssignmentWarning } from "@/lib/types";
+import type { WorkerSuggestion } from "@/lib/types";
 
 export interface MShift {
   shift_date_id: string;
@@ -22,26 +22,13 @@ export interface MAssignment {
   is_forced: number;
   role: "shift" | "reserve";
 }
-export interface MCandidate {
-  worker_id: string;
-  name: string;
-  rank_name: string;
-  branch: string | null;
-  team: string | null;
-  eligibility_priority: number | null;
-  /** Raw DB flag. */
-  is_exempt: number;
-  exemption_reason: string | null;
-  exemption_expires_at: string | null;
-  /** Exempt on THIS shift's date (expiry-aware, from getSortedWorkers). Use for behaviour. */
-  exempt_on_date: number;
-  is_eligible: boolean;
-  availability_status: string | null;
-  days_since_last_shift: number | null;
-  pair_partner_of: string | null;
-  reserve_this_quarter: boolean;
-  warnings: AssignmentWarning[];
-}
+export type MCandidate = Pick<
+  WorkerSuggestion,
+  | "worker_id" | "name" | "rank_name" | "branch" | "team"
+  | "is_exempt" | "exemption_reason" | "exemption_expires_at" | "exempt_on_date"
+  | "is_eligible" | "eligibility_priority" | "availability_status"
+  | "days_since_last_shift" | "pair_partner_of" | "reserve_this_quarter" | "warnings"
+>;
 
 interface Props {
   shifts: MShift[];

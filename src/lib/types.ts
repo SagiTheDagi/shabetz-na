@@ -34,7 +34,7 @@ export interface Worker {
   exemption_expires_at: string | null;
   receives_shift_allocation: number;
   standing_constraints: string | null;
-  /** Permanent notes (הערות קבועות). Per-quarter notes live in WorkerQuarterNote. */
+  /** Legacy, not shown in the UI. Per-quarter constraints live in WorkerQuarterNote. */
   notes: string | null;
   release_date: string | null;
   is_archived: number;
@@ -146,17 +146,41 @@ export interface ShiftDateWithAssignment extends ShiftDateWithType {
   reserve_is_forced: number | null;
 }
 
-export interface WorkerSuggestion extends WorkerWithRank {
+/** A candidate for one shift date + role, as built by getSortedWorkers and shown on the assign screens. */
+export interface WorkerSuggestion
+  extends Pick<
+    WorkerWithRank,
+    | "worker_id" | "name" | "rank_id" | "rank_name"
+    // Raw DB flag (what the admin toggled). Do NOT use for behaviour, see exempt_on_date.
+    | "is_exempt"
+    | "exemption_reason" | "exemption_expires_at" | "receives_shift_allocation"
+    | "branch" | "team" | "phone" | "standing_constraints" | "release_date"
+  > {
+  /**
+   * 1 when the exemption applies on THIS shift's date (flag set and the
+   * inclusive expiry is null or >= shift date). Assign UIs filter / sort /
+   * colour by this, not by is_exempt.
+   */
+  exempt_on_date: number;
+  /** The worker's constraints for this shift's quarter (WorkerQuarterNote, "אילוצים לרבעון"). */
+  quarter_notes: string | null;
   warnings: AssignmentWarning[];
   days_since_last_shift: number | null;
+  /** Already holds a shift elsewhere this quarter. */
   assigned_this_quarter: boolean;
   /** Already holds a reserve slot elsewhere this quarter. */
   reserve_this_quarter: boolean;
-  /** Name of the other-slot worker this one swapped roles with this quarter (recommended pair). */
+  /**
+   * Set when this worker and the one already in the other role on this date
+   * had the roles swapped on another date this quarter (A shift + B reserve,
+   * then B shift + A reserve). Holds the other worker's name.
+   */
   pair_partner_of: string | null;
-  /** 1 when the exemption applies on this shift's date (expiry-aware). Use instead of is_exempt. */
-  exempt_on_date: number;
-  availability_status: AvailabilityStatus | null;
+  availability_status: string | null;
+  /** Free text behind the availability row, when it came from a parsed import. */
+  availability_note: string | null;
+  /** Which channel produced the availability row: worker | form_import | admin. */
+  availability_source: string | null;
   eligibility_priority: number | null;
   is_eligible: boolean;
 }

@@ -154,7 +154,7 @@ for (const sql of [
   }
 }
 
-// Per-quarter worker notes. Worker.notes stays as the permanent notes field.
+// Per-quarter worker constraints. Worker.notes is legacy; see the move below.
 db.exec(`
   CREATE TABLE IF NOT EXISTS WorkerQuarterNote (
     worker_id TEXT NOT NULL REFERENCES Worker(worker_id) ON DELETE CASCADE,

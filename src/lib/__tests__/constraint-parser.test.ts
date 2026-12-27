@@ -635,3 +635,26 @@ describe("full dates with a year (D.M.YY) on several lines", () => {
     assert.deepEqual(parsed.allDates, ["2027-01-05", "2027-02-06", "2027-03-07"]);
   });
 });
+
+describe("negated positive wording is a refusal, not a preference to work", () => {
+  const Q1 = { start_date: "2027-01-01", end_date: "2027-03-31" };
+  const polarity = (text: string) => parseConstraints(text, Q1).blocks.map((b) => b.polarity);
+
+  it("hard refusals -> unavailable", () => {
+    for (const t of ["לא רוצה לעבוד 5.1", "אני  לא   רוצה לעבוד ב-5.1", "לא מעוניין לעבוד 5.1", "לא פנוי 5.1"])
+      assert.deepEqual(polarity(t), ["unavailable"], t);
+  });
+  it("soft refusals -> prefer_not_work", () => {
+    for (const t of ["לא מעדיף לעבוד 5.1", "לא אשמח לשמור 5.1", "מעדיף לא לעבוד 5.1"])
+      assert.deepEqual(polarity(t), ["prefer_not_work"], t);
+  });
+  it("the positive forms still mean prefer_work", () => {
+    for (const t of ["רוצה לעבוד 5.1", "מעדיף לעבוד 5.1", "מעוניין לעבוד 5.1", "אשמח לשמור 5.1", "אשמח לקחת 5.1"])
+      assert.deepEqual(polarity(t), ["prefer_work"], t);
+  });
+  it("as a header it scopes the dates below", () => {
+    const parsed = parseConstraints("לא רוצה לעבוד:\n5.1\n7.1", Q1);
+    assert.deepEqual(parsed.blocks.map((b) => b.polarity), ["unavailable"]);
+    assert.deepEqual(parsed.allDates, ["2027-01-05", "2027-01-07"]);
+  });
+});

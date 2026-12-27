@@ -183,6 +183,21 @@ describe("/api/export", () => {
     assert.equal((await call(exp.POST, json(data))).status, 200);
     assert.equal(count("WorkerQuarterNote", "notes='keep me'"), 1);
   });
+  it("quarter notes: an empty list clears, blanks are skipped, unknown worker rolls back", async () => {
+    db.exec("INSERT INTO WorkerQuarterNote (worker_id,quarter_id,notes) VALUES ('1','2026-Q1','old')");
+    const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
+    assert.equal((await call(exp.POST, json({ ...data, quarter_notes: [{ worker_id: "ghost", notes: "x" }] }))).status, 400);
+    assert.equal(count("WorkerQuarterNote", "notes='old'"), 1);
+    assert.equal((await call(exp.POST, json({ ...data, quarter_notes: [{ worker_id: "1", notes: "  " }] }))).status, 200);
+    assert.equal(count("WorkerQuarterNote"), 0);
+  });
+  it("import keeps other quarters' data", async () => {
+    db.exec(`INSERT INTO Quarter VALUES ('2026-Q2','2026-04-01','2026-06-30','draft',datetime('now'));
+      INSERT INTO WorkerQuarterNote (worker_id,quarter_id,notes) VALUES ('1','2026-Q2','q2')`);
+    const data = await (await call(exp.GET, get("quarter_id=2026-Q1"))).json();
+    assert.equal((await call(exp.POST, json(data))).status, 200);
+    assert.equal(count("WorkerQuarterNote", "quarter_id='2026-Q2'"), 1);
+  });
   it("POST: invalid file -> 400", async () => {
     assert.equal((await call(exp.POST, json({}))).status, 400);
     assert.equal((await call(exp.POST, json({ version: 4 }))).status, 400);
@@ -227,9 +242,11 @@ describe("/api/workers/import", () => {
     assert.equal(qn("3"), undefined);
     assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='1'").get() as { notes: string }).notes, "ישן");
     assert.equal((db.prepare("SELECT notes FROM Worker WHERE worker_id='2'").get() as { notes: string | null }).notes, null);
-    // an empty cell keeps the quarter's existing constraints; a new value replaces them
+    // an empty cell keeps the quarter's existing constraints; a new value is added once
     await call(wimport.POST, json({ quarter_id: "2026-Q1", workers: [w("1", { notes: null }), w("2", { notes: "חדש" }), w("3")] }));
-    assert.deepEqual([qn("1"), qn("2")], ["1-3/2", "חדש"]);
+    assert.deepEqual([qn("1"), qn("2")], ["1-3/2", "5/3\n---\nחדש"]);
+    await call(wimport.POST, json({ quarter_id: "2026-Q1", workers: [w("1"), w("2", { notes: "חדש" }), w("3")] }));
+    assert.equal(qn("2"), "5/3\n---\nחדש");
   });
   it("notes without a quarter are skipped and counted; unknown quarter -> 404 (nothing imported)", async () => {
     const res = await (await imp([w("1", { notes: "x" })])).json();

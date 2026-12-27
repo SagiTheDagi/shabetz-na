@@ -11,6 +11,7 @@
     "test:e2e": "node scripts/e2e.mjs",
     "test:e2e:workers": "node scripts/e2e-workers.mjs",
     "test:e2e:exemption": "node scripts/e2e-exemption.mjs",
+    "test:e2e:form-import": "node scripts/e2e-form-import.mjs",
     "test:e2e:insights": "node scripts/e2e-insights.mjs",
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",

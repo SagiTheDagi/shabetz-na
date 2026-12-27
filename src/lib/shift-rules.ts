@@ -4,11 +4,24 @@ import { exemptionState, exemptionRecentlyExpired } from "./exemption";
 import { toDisplayDate } from "./date-utils";
 import type {
   AssignmentWarning,
+  WorkerSuggestion,
   Worker,
   ShiftDate,
   WorkerAvailability,
   RankShiftEligibility,
 } from "./types";
+
+/** Whether the worker already has this role on another date of the shift's quarter. */
+function holdsRoleInQuarter(workerId: string, shiftDate: ShiftDate, role: "shift" | "reserve"): boolean {
+  return !!getDb()
+    .prepare(
+      `SELECT 1 FROM ShiftAssignment sa
+       JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
+       WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = ?
+         AND sa.shift_date_id != ?`
+    )
+    .get(workerId, shiftDate.quarter_id, role, shiftDate.shift_date_id);
+}
 
 export function getWorkerWarnings(
   workerId: string,
@@ -88,18 +101,7 @@ export function getWorkerWarnings(
 
   // Shift and reserve are counted separately: a worker normally does one of
   // each per quarter. Only the role being filled is checked.
-  const existingAssignment = db
-    .prepare(
-      `SELECT sa.assignment_id FROM ShiftAssignment sa
-       JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
-       WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = ?
-         AND sa.shift_date_id != ?`
-    )
-    .get(workerId, shiftDate.quarter_id, role, shiftDateId) as
-    | { assignment_id: string }
-    | undefined;
-
-  if (existingAssignment) {
+  if (holdsRoleInQuarter(workerId, shiftDate, role)) {
     warnings.push(
       role === "reserve"
         ? {
@@ -194,48 +196,7 @@ export function getWorkerWarnings(
   return warnings;
 }
 
-export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" = "shift"): {
-  worker_id: string;
-  name: string;
-  rank_id: string;
-  rank_name: string;
-  /** Raw DB flag (what the admin toggled). Do NOT use for behaviour — see exempt_on_date. */
-  is_exempt: number;
-  exemption_reason: string | null;
-  exemption_expires_at: string | null;
-  /**
-   * 1 when the exemption applies on THIS shift's date (flag set and the
-   * inclusive expiry is null or >= shift date). Assign UIs filter / sort /
-   * colour by this, not by is_exempt.
-   */
-  exempt_on_date: number;
-  receives_shift_allocation: number;
-  branch: string | null;
-  team: string | null;
-  phone: string | null;
-  standing_constraints: string | null;
-  /** The worker's constraints for this shift's quarter (WorkerQuarterNote, "אילוצים לרבעון"). */
-  quarter_notes: string | null;
-  release_date: string | null;
-  warnings: AssignmentWarning[];
-  days_since_last_shift: number | null;
-  assigned_this_quarter: boolean;
-  /** Already holds a reserve slot elsewhere this quarter. */
-  reserve_this_quarter: boolean;
-  /**
-   * Set when this worker and the one already in the other role on this date
-   * had the roles swapped on another date this quarter (A shift + B reserve,
-   * then B shift + A reserve). Holds the other worker's name.
-   */
-  pair_partner_of: string | null;
-  availability_status: string | null;
-  /** Free text behind the availability row, when it came from a parsed import. */
-  availability_note: string | null;
-  /** Which channel produced the availability row: worker | form_import | admin. */
-  availability_source: string | null;
-  eligibility_priority: number | null;
-  is_eligible: boolean;
-}[] {
+export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" = "shift"): WorkerSuggestion[] {
   const db = getDb();
 
   const shiftDate = db
@@ -314,29 +275,6 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       | { status: string; source: string; note: string | null }
       | undefined;
 
-    // Already assigned this quarter (reserve does not count as a shift)
-    const assigned = db
-      .prepare(
-        `SELECT sa.assignment_id FROM ShiftAssignment sa
-         JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
-         WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'shift'
-           AND sa.shift_date_id != ?`
-      )
-      .get(worker.worker_id, shiftDate.quarter_id, shiftDateId) as
-      | { assignment_id: string }
-      | undefined;
-
-    const reserved = db
-      .prepare(
-        `SELECT sa.assignment_id FROM ShiftAssignment sa
-         JOIN ShiftDate sd ON sd.shift_date_id = sa.shift_date_id
-         WHERE sa.worker_id = ? AND sd.quarter_id = ? AND sa.role = 'reserve'
-           AND sa.shift_date_id != ?`
-      )
-      .get(worker.worker_id, shiftDate.quarter_id, shiftDateId) as
-      | { assignment_id: string }
-      | undefined;
-
     // Days since last shift
     const lastShift = db
       .prepare(
@@ -374,8 +312,8 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       release_date: worker.release_date,
       warnings,
       days_since_last_shift: daysSince,
-      assigned_this_quarter: !!assigned,
-      reserve_this_quarter: !!reserved,
+      assigned_this_quarter: holdsRoleInQuarter(worker.worker_id, shiftDate, "shift"),
+      reserve_this_quarter: holdsRoleInQuarter(worker.worker_id, shiftDate, "reserve"),
       pair_partner_of: partnerIds.has(worker.worker_id) ? otherHere!.name : null,
       availability_status: avail?.status || null,
       availability_note: avail?.note ?? null,

@@ -19,20 +19,44 @@ function weekdayRule(line: string): { days: number[]; sense: "avoid" | "work" } 
   return { days: mentionedWeekdays(line), sense };
 }
 
+/** Only weekday names, e.g. "שני", "ובימי שלישי": the tail of a comma-separated list. */
+function isBareWeekdays(part: string): boolean {
+  const words = part.trim().split(/\s+/).filter((w) => !/^[ובל]{0,2}(ימי|ימים|יום)$/.test(w));
+  return words.length > 0 && words.every((w) => mentionedWeekdays(w).length > 0);
+}
+
+/** Weekday rules in the existing text. An admin may list several constraints on one line. */
+function weekdayRules(existing: string) {
+  return existing.split(/[\n;]/).flatMap((line) => {
+    const rules: ReturnType<typeof weekdayRule>[] = [];
+    for (const part of line.split(",")) {
+      const rule = weekdayRule(part);
+      // "מעדיף לעבוד בימי ראשון, שני": the marker applies to the whole list.
+      const prev = rules.at(-1);
+      rules.push(prev && isBareWeekdays(part) ? { ...rule, sense: prev.sense } : rule);
+    }
+    return rules;
+  });
+}
+
+/** `line` appears in `existing`, and not as the negated "לא <line>". */
+function containsText(existing: string, line: string): boolean {
+  return existing.split(line).slice(0, -1).some((before) => !/(^|\s)לא $/.test(before));
+}
+
 /**
  * Whether the existing standing constraints already cover a requested line:
+ * - its text appears in the existing text (whitespace-insensitive); or
  * - it names weekdays, and each of them already appears in an existing part
  *   with the same sense ("בלי ימי שני" is covered by "ימי שני לימודים",
- *   "מעדיף לעבוד בימי שני" is not); or
- * - its text appears in the existing text (whitespace-insensitive).
+ *   "מעדיף לעבוד בימי שני" is not).
  */
 function isCovered(line: string, existing: string): boolean {
-  if (norm(existing).includes(line)) return true;
+  if (containsText(norm(existing), line)) return true;
   const { days, sense } = weekdayRule(line);
   if (days.length === 0) return false;
-  // An admin may list several constraints on one line.
-  const parts = existing.split(/[\n;,]/).map(weekdayRule).filter((r) => r.sense === sense);
-  return days.every((d) => parts.some((p) => p.days.includes(d)));
+  const rules = weekdayRules(existing).filter((r) => r.sense === sense);
+  return days.every((d) => rules.some((r) => r.days.includes(d)));
 }
 
 /**

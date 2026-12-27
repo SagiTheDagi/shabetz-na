@@ -57,9 +57,9 @@ export function useQuarterNote(workerId: string | null | undefined, quarterId: s
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quarter_id: quarterId, notes: [{ worker_id: workerId, notes: edited }] }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
+    }).catch(() => null); // network failure: report it like a rejected save
+    if (!res?.ok) {
+      const err = await res?.json().catch(() => null);
       return err?.error ?? "שמירת הערות הרבעון נכשלה";
     }
     setLoaded({ key, note: edited.trim() });

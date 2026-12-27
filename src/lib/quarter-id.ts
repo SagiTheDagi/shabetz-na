@@ -15,6 +15,11 @@ export function isDraftQuarter(quarterId: string): boolean {
   return /^\d{4}-Q[1-4]-/.test(quarterId);
 }
 
+/** The quarter a draft copies: "2026-Q1-New" -> "2026-Q1". A plain id is returned as is. */
+export function baseQuarterId(quarterId: string): string {
+  return isDraftQuarter(quarterId) ? quarterId.slice(0, "2026-Q1".length) : quarterId;
+}
+
 /** SQL for the same check over a quarter_id column. */
 export function draftQuarterSql(column: string): string {
   return `(${column} GLOB '[0-9][0-9][0-9][0-9]-Q[1-4]-*')`;

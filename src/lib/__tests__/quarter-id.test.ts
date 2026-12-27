@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { QUARTER_ID_MAX, QUARTER_ID_RE, draftQuarterSql, isDraftQuarter, quarterStartMonth } from "../quarter-id";
+import { QUARTER_ID_MAX, QUARTER_ID_RE, baseQuarterId, draftQuarterSql, isDraftQuarter, quarterStartMonth } from "../quarter-id";
 
 const VALID = [
   "2026-Q1", "2026-Q4", "2026-Q1-New", "2026-Q1-טיוטה", "2026-Q1-אבגדהוזחטיכ", "2026-Q1-תםןץףך",
@@ -44,6 +44,13 @@ describe("draft quarters", () => {
     for (const id of VALID) assert.equal(isDraftQuarter(id), id.length > "2026-Q1".length, id);
     for (const id of [...VALID, ...INVALID]) assert.equal(sql.get(id), isDraftQuarter(id) ? 1 : 0, JSON.stringify(id));
     db.close();
+  });
+});
+
+describe("baseQuarterId", () => {
+  it("drops the suffix; a plain id, or anything that isn't a quarter id, is unchanged", () => {
+    for (const id of VALID) assert.equal(baseQuarterId(id), id.slice(0, 7), id);
+    for (const id of ["", "2026", "2026Q1", "2026-Q5-New"]) assert.equal(baseQuarterId(id), id);
   });
 });
 

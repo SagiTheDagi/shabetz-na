@@ -29,7 +29,7 @@ import { ForceAssignModal } from "@/components/force-assign-modal";
 import { ExportImageModal, type ExportRow } from "@/components/export-image-modal";
 import { WorkerDetailPopover } from "@/components/worker-detail-popover";
 import { activeExemptionLabel } from "@/lib/exemption";
-import { compareShiftCount } from "@/lib/justice-chart";
+import { compareSuggestions, SUGGESTION_SORTS, worstSeverity, type SuggestionSortKey } from "@/lib/suggestion-sort";
 import type { Quarter, AssignmentWarning, WorkerSuggestion } from "@/lib/types";
 import { ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -63,17 +63,12 @@ interface AssignmentRow {
 
 // ---- Helpers ----
 
-function getSeverityBorderClass(warnings: AssignmentWarning[]) {
-  const order: Record<string, number> = { red: 3, amber: 2, orange: 1, green: 0 };
-  const max = warnings.reduce(
-    (m, w) => (order[w.severity] > order[m] ? w.severity : m),
-    "green" as string
-  );
-  return (
-    { red: "border-r-red-500", amber: "border-r-amber-500", orange: "border-r-orange-500", green: "border-r-green-500" }[max] ??
-    "border-r-green-500"
-  );
-}
+const SEVERITY_BORDER = {
+  red: "border-r-red-500",
+  amber: "border-r-amber-500",
+  orange: "border-r-orange-500",
+  green: "border-r-green-500",
+};
 
 // ---- Worker Card (shared visual) ----
 
@@ -88,7 +83,7 @@ function WorkerCard({
   totalShiftsLastYear?: number;
   isDragging?: boolean;
 }) {
-  const borderClass = getSeverityBorderClass(worker.warnings);
+  const borderClass = SEVERITY_BORDER[worstSeverity(worker.warnings)];
 
   return (
     <div
@@ -591,8 +586,6 @@ function ShiftListPanel({
 
 // ---- Worker Panel (right side) ----
 
-type WorkerSortKey = "default" | "name" | "days" | "priority" | "count";
-
 function WorkerPanel({
   workers,
   selectedShiftId,
@@ -615,7 +608,7 @@ function WorkerPanel({
   const [branchFilter, setBranchFilter] = useState<string[]>([]);
   const [teamFilter, setTeamFilter] = useState<string[]>([]);
   const [showExempt, setShowExempt] = useState(true);
-  const [sortKey, setSortKey] = useState<WorkerSortKey>("default");
+  const [sortKey, setSortKey] = useState<SuggestionSortKey>("default");
 
   const ranks = useMemo(
     () => Array.from(new Set(workers.map((w) => w.rank_name))).sort(),
@@ -639,35 +632,7 @@ function WorkerPanel({
     if (branchFilter.length > 0) list = list.filter((w) => w.branch !== null && branchFilter.includes(w.branch));
     if (teamFilter.length > 0) list = list.filter((w) => w.team !== null && teamFilter.includes(w.team));
 
-    const severityRank: Record<string, number> = { green: 0, orange: 1, amber: 2, red: 3 };
-    const workerSeverity = (w: WorkerSuggestion) =>
-      w.warnings.reduce((m, warn) => Math.max(m, severityRank[warn.severity] ?? 0), 0);
-
-    return [...list].sort((a, b) => {
-      // 0: recommended pair partner (swap roles with the other slot's worker) —
-      // always on top, even with red warnings
-      const pp = (a.pair_partner_of ? 0 : 1) - (b.pair_partner_of ? 0 : 1);
-      if (pp !== 0) return pp;
-
-      // 1st: warning color (green → orange → amber → red)
-      const sc = workerSeverity(a) - workerSeverity(b);
-      if (sc !== 0) return sc;
-
-      // 2nd: eligibility priority (1 → 2 → none)
-      const pa = a.eligibility_priority ?? 999;
-      const pb = b.eligibility_priority ?? 999;
-      if (pa !== pb) return pa - pb;
-
-      // 3rd: user's chosen sort
-      let userSort = 0;
-      if (sortKey === "name") userSort = a.name.localeCompare(b.name, "he");
-      else if (sortKey === "days") userSort = (b.days_since_last_shift ?? -1) - (a.days_since_last_shift ?? -1);
-      else if (sortKey === "count") userSort = compareShiftCount(a, b, justiceMap);
-      if (userSort !== 0) return userSort;
-
-      // 4th: days since last shift, descending (longer wait = higher priority)
-      return (b.days_since_last_shift ?? -1) - (a.days_since_last_shift ?? -1);
-    });
+    return [...list].sort(compareSuggestions(sortKey, justiceMap));
   }, [workers, nameQuery, showExempt, rankFilter, branchFilter, teamFilter, sortKey, justiceMap]);
 
   const clearFilters = () => {
@@ -777,16 +742,14 @@ function WorkerPanel({
 
       {/* Sort + exempt toggle */}
       <div className="shrink-0 flex gap-1">
-        <Select value={sortKey} onValueChange={(v) => setSortKey(v as WorkerSortKey)}>
+        <Select value={sortKey} onValueChange={(v) => setSortKey(v as SuggestionSortKey)}>
           <SelectTrigger className="h-7 text-xs flex-1">
-            <SelectValue placeholder="מיון" />
+            <SelectValue>{(v: SuggestionSortKey) => SUGGESTION_SORTS.find((o) => o.value === v)?.label}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="default">מיון אוטומטי</SelectItem>
-            <SelectItem value="name">לפי שם</SelectItem>
-            <SelectItem value="days">לפי ימים מאז</SelectItem>
-            <SelectItem value="priority">לפי עדיפות</SelectItem>
-            <SelectItem value="count">לפי מספר משמרות</SelectItem>
+            {SUGGESTION_SORTS.map((o) => (
+              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <Button

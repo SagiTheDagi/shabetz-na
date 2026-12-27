@@ -23,9 +23,9 @@ function assign(shiftDateId: string, workerId: string, role = "shift") {
 function history(workerId: string, shiftDateId: string, quarter: string, weekend = 0) {
   db.prepare("INSERT INTO ShiftHistory VALUES (?,?,?,?,?)").run(`h${++seq}`, workerId, quarter, shiftDateId, weekend);
 }
-function avail(workerId: string, date: string, status: string, note: string | null = null) {
+function avail(workerId: string, date: string, status: string, note: string | null = null, quarter = "2026-Q3") {
   db.prepare("INSERT INTO WorkerAvailability (availability_id, worker_id, quarter_id, date, status, note) VALUES (?,?,?,?,?,?)")
-    .run(`v${++seq}`, workerId, "2026-Q3", date, status, note);
+    .run(`v${++seq}`, workerId, quarter, date, status, note);
 }
 const types = (w: ReturnType<typeof getWorkerWarnings>) => w.map((x) => x.type);
 
@@ -229,9 +229,12 @@ describe("getSortedWorkers", () => {
     avail("a", "2026-07-10", "unavailable");
     assert.deepEqual(order(), ["b", "a"]);
   });
-  it("lower priority number first", () => {
-    addWorker("lo", { rank: "R2" }); addWorker("hi", { rank: "R1" });
-    assert.deepEqual(order(), ["hi", "lo"]);
+  it("lower priority number first, none last, whatever the rank order", () => {
+    db.exec(`INSERT INTO Rank (rank_id,name,display_order) VALUES ('R0','ג',0);
+      INSERT INTO RankShiftEligibility VALUES ('R0','PATROL',NULL);
+      UPDATE RankShiftEligibility SET priority = 3 WHERE rank_id = 'R1' AND shift_type_id = 'PATROL'`);
+    addWorker("none", { rank: "R0" }); addWorker("lo", { rank: "R1" }); addWorker("hi", { rank: "R2" });
+    assert.deepEqual(order(), ["hi", "lo", "none"]);
   });
   it("not-yet-assigned this quarter before assigned", () => {
     addWorker("a"); addWorker("b");
@@ -249,9 +252,17 @@ describe("getSortedWorkers", () => {
     assert.equal(getSortedWorkers("S1").find((w) => w.worker_id === "never")!.days_since_last_shift, null);
   });
   it("prefer_work before neutral before prefer_not as final tiebreak", () => {
-    addWorker("n"); addWorker("p"); addWorker("x");
+    addWorker("x", { name: "a" }); addWorker("n", { name: "b" }); addWorker("p", { name: "c" }); // by name: the reverse
     avail("p", "2026-07-10", "prefer_work"); avail("x", "2026-07-10", "prefer_not_work");
     assert.deepEqual(order(), ["p", "n", "x"]);
+  });
+  it("prefer_work beats a longer wait, but not a worker who has no shift yet this quarter; prefer_not only breaks ties", () => {
+    addWorker("taken"); addWorker("prefers"); addWorker("waited"); addWorker("not");
+    addShiftDate("S2", "2026-07-20"); assign("S2", "taken");
+    addShiftDate("H1", "2026-06-30"); addShiftDate("H2", "2026-01-01");
+    history("prefers", "H1", "2026-Q2"); history("waited", "H1", "2026-Q2"); history("not", "H2", "2026-Q1");
+    avail("taken", "2026-07-10", "prefer_work"); avail("prefers", "2026-07-10", "prefer_work"); avail("not", "2026-07-10", "prefer_not_work");
+    assert.deepEqual(order(), ["prefers", "not", "waited", "taken"]);
   });
   it("reserve role: not-yet-reserve before already-reserve; shift history does not matter", () => {
     addWorker("a"); addWorker("b"); addWorker("c");
@@ -315,5 +326,69 @@ describe("getSortedWorkers", () => {
     assert.equal("notes" in w, false);
     assert.equal(w.quarter_notes, "רבעון 3");
     assert.equal(getSortedWorkers("S1").find((x) => x.worker_id === "admin")!.quarter_notes, null);
+  });
+});
+
+describe("draft quarter uses the constraints of the quarter it copies", () => {
+  const DRAFT = "2026-Q3-New";
+  const note = (id: string, q: string, text: string) =>
+    db.prepare("INSERT INTO WorkerQuarterNote (worker_id, quarter_id, notes) VALUES (?,?,?)").run(id, q, text);
+  const row = (id: string, shift: string) => getSortedWorkers(shift).find((w) => w.worker_id === id)!;
+  beforeEach(() => {
+    db.prepare("INSERT INTO Quarter VALUES (?,'2026-07-01','2026-09-30','draft',datetime('now'))").run(DRAFT);
+    addShiftDate("D1", "2026-07-10", { quarter: DRAFT });
+    addWorker("1");
+  });
+
+  it("status, warning and quarter note come from the base quarter", () => {
+    avail("1", "2026-07-10", "unavailable", "חתונה");
+    note("1", "2026-Q3", "base");
+    assert.deepEqual(types(getWorkerWarnings("1", "D1")), ["unavailable"]);
+    const w = row("1", "D1");
+    assert.deepEqual([w.availability_status, w.availability_note, w.quarter_notes], ["unavailable", "חתונה", "base"]);
+  });
+  it("the draft's own row wins for its date only, and its own note wins", () => {
+    addShiftDate("D2", "2026-07-11", { quarter: DRAFT });
+    avail("1", "2026-07-10", "unavailable");
+    avail("1", "2026-07-11", "unavailable");
+    avail("1", "2026-07-10", "prefer_work", null, DRAFT);
+    note("1", "2026-Q3", "base");
+    note("1", DRAFT, "own");
+    assert.deepEqual(["D1", "D2"].map((s) => row("1", s).availability_status), ["prefer_work", "unavailable"]);
+    assert.equal(row("1", "D1").quarter_notes, "own");
+  });
+  it("the base quarter's preferences also reach the reserve role and the sort", () => {
+    addWorker("0");
+    avail("1", "2026-07-10", "prefer_work");
+    const ids = getSortedWorkers("D1", "reserve").map((w) => w.worker_id);
+    assert.equal(ids[0], "1");
+    avail("0", "2026-07-10", "prefer_not_work");
+    assert.deepEqual(types(getWorkerWarnings("0", "D1", "reserve")), ["prefer_not"]);
+  });
+  it("deleting the draft's own row or note brings the base one back; other quarters never leak in", () => {
+    addShiftDate("D2", "2026-07-12", { quarter: DRAFT });
+    avail("1", "2026-07-10", "unavailable");
+    avail("1", "2026-07-12", "unavailable", null, "2026-Q2");
+    avail("1", "2026-07-10", "prefer_work", null, DRAFT);
+    note("1", "2026-Q3", "base"); note("1", "2026-Q2", "other"); note("1", DRAFT, "own");
+    db.prepare("DELETE FROM WorkerAvailability WHERE quarter_id = ?").run(DRAFT);
+    db.prepare("DELETE FROM WorkerQuarterNote WHERE quarter_id = ?").run(DRAFT);
+    assert.deepEqual([row("1", "D1").availability_status, row("1", "D1").quarter_notes], ["unavailable", "base"]);
+    assert.equal(row("1", "D2").availability_status, null);
+  });
+  it("works for a draft whose base quarter doesn't exist", () => {
+    db.exec("INSERT INTO Quarter VALUES ('2027-Q1-New','2027-01-01','2027-03-31','draft',datetime('now'))");
+    addShiftDate("N1", "2027-01-10", { quarter: "2027-Q1-New" });
+    avail("1", "2027-01-10", "prefer_not_work", null, "2027-Q1-New");
+    assert.deepEqual([row("1", "N1").availability_status, row("1", "N1").quarter_notes], ["prefer_not_work", null]);
+  });
+  it("never the other way: draft constraints don't reach the base quarter or another draft", () => {
+    db.exec("INSERT INTO Quarter VALUES ('2026-Q3-B','2026-07-01','2026-09-30','draft',datetime('now'))");
+    addShiftDate("B1", "2026-07-10", { quarter: "2026-Q3-B" });
+    avail("1", "2026-07-10", "unavailable", null, DRAFT);
+    note("1", DRAFT, "own");
+    for (const s of ["S1", "B1"]) {
+      assert.deepEqual([row("1", s).availability_status, row("1", s).quarter_notes], [null, null]);
+    }
   });
 });

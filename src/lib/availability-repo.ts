@@ -13,10 +13,12 @@
 import type { Database } from "better-sqlite3";
 import { v4 as uuid } from "uuid";
 import { isIsoDate } from "./date-utils";
+import { baseQuarterId } from "./quarter-id";
 import {
   AVAILABILITY_STATUSES,
   type AvailabilitySource,
   type AvailabilityStatus,
+  type WorkerAvailability,
 } from "./types";
 
 export interface AvailabilityEntry {
@@ -88,6 +90,26 @@ export function replaceAvailability(db: Database, args: ReplaceArgs): number {
   }
 
   return entries.length;
+}
+
+/**
+ * A worker's row for one date, as the assign screen should see it. A draft
+ * quarter ("2026-Q1-New") uses the constraints of the quarter it copies, except
+ * for dates that have a row of their own in the draft.
+ */
+export function effectiveAvailability(
+  db: Database,
+  workerId: string,
+  quarterId: string,
+  date: string
+): WorkerAvailability | undefined {
+  return db
+    .prepare(
+      `SELECT * FROM WorkerAvailability
+       WHERE worker_id = ? AND date = ? AND quarter_id IN (?, ?)
+       ORDER BY quarter_id = ? DESC LIMIT 1`
+    )
+    .get(workerId, date, quarterId, baseQuarterId(quarterId), quarterId) as WorkerAvailability | undefined;
 }
 
 /** All rows for a worker in a quarter, ordered by date. */

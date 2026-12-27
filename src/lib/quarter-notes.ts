@@ -1,4 +1,5 @@
 import type { Database } from "better-sqlite3";
+import { baseQuarterId } from "./quarter-id";
 
 /**
  * Per-quarter worker constraints (WorkerQuarterNote, "אילוצים לרבעון").
@@ -29,6 +30,21 @@ export function getQuarterNote(db: Database, workerId: string, quarterId: string
     .prepare("SELECT notes FROM WorkerQuarterNote WHERE worker_id = ? AND quarter_id = ?")
     .get(workerId, quarterId) as { notes: string } | undefined;
   return row?.notes ?? null;
+}
+
+/**
+ * Every worker's note as the assign screen should see it, by worker id. In a
+ * draft quarter, a worker without a note there gets the one from the quarter
+ * the draft copies.
+ */
+export function effectiveQuarterNotes(db: Database, quarterId: string): Map<string, string> {
+  const rows = db
+    .prepare(
+      `SELECT worker_id, notes FROM WorkerQuarterNote
+       WHERE quarter_id IN (?, ?) ORDER BY quarter_id = ?`
+    )
+    .all(quarterId, baseQuarterId(quarterId), quarterId) as { worker_id: string; notes: string }[];
+  return new Map(rows.map((r) => [r.worker_id, r.notes])); // the quarter's own note comes last and wins
 }
 
 export function quarterExists(db: Database, quarterId: string): boolean {

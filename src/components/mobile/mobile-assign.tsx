@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { activeExemptionLabel } from "@/lib/exemption";
-import { compareShiftCount } from "@/lib/justice-chart";
+import { compareSuggestions, SUGGESTION_SORTS, worstSeverity, type SuggestionSortKey } from "@/lib/suggestion-sort";
 import { BottomSheet } from "@/components/mobile/bottom-sheet";
 import { DateChip, monthLabel } from "@/components/mobile/date-chip";
 import { Avatar } from "@/components/mobile/avatar";
@@ -48,11 +48,10 @@ const SEV_COLOR: Record<string, string> = {
   amber: "#dcb182",
   green: "#86c9a4",
 };
-const SEV_ORDER = ["green", "orange", "amber", "red"];
 
 function severity(c: MCandidate): string {
   if (c.exempt_on_date === 1 || !c.is_eligible || c.availability_status === "unavailable") return "red";
-  return c.warnings.reduce((m, w) => (SEV_ORDER.indexOf(w.severity) > SEV_ORDER.indexOf(m) ? w.severity : m), "green");
+  return worstSeverity(c.warnings);
 }
 
 function note(c: MCandidate): { text: string; color: string } {
@@ -107,17 +106,7 @@ function Chips({
   );
 }
 
-const sevRank: Record<string, number> = { green: 0, orange: 1, amber: 2, red: 3 };
-
-type SortKey = "default" | "name" | "days" | "priority" | "count";
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "default", label: "אוטומטי" },
-  { value: "name", label: "שם" },
-  { value: "days", label: "ימים מאז" },
-  { value: "priority", label: "עדיפות" },
-  { value: "count", label: "מספר משמרות" },
-];
+const SORT_OPTIONS = SUGGESTION_SORTS.map((o) => ({ value: o.value, label: o.short }));
 
 export function MobileAssign({
   shifts,
@@ -145,7 +134,7 @@ export function MobileAssign({
   const [branchF, setBranchF] = useState<string[]>([]);
   const [teamF, setTeamF] = useState<string[]>([]);
   const [showExempt, setShowExempt] = useState(true);
-  const [sortKey, setSortKey] = useState<SortKey>("default");
+  const [sortKey, setSortKey] = useState<SuggestionSortKey>("default");
 
   const byShift = useMemo(() => {
     const m = new Map<string, { shift?: MAssignment; reserve?: MAssignment }>();
@@ -205,25 +194,7 @@ export function MobileAssign({
     if (rankF.length) l = l.filter((c) => rankF.includes(c.rank_name));
     if (branchF.length) l = l.filter((c) => c.branch !== null && branchF.includes(c.branch));
     if (teamF.length) l = l.filter((c) => c.team !== null && teamF.includes(c.team));
-    const sev = (c: MCandidate) => c.warnings.reduce((m, w) => Math.max(m, sevRank[w.severity] ?? 0), 0);
-    const days = (c: MCandidate) => c.days_since_last_shift ?? -1;
-    return [...l].sort((a, b) => {
-      const pp = (a.pair_partner_of ? 0 : 1) - (b.pair_partner_of ? 0 : 1);
-      if (pp) return pp;
-      const sc = sev(a) - sev(b);
-      if (sc) return sc;
-      const pa = a.eligibility_priority ?? 999;
-      const pb = b.eligibility_priority ?? 999;
-      if (pa !== pb) return pa - pb;
-      let userSort = 0;
-      if (sortKey === "name") userSort = a.name.localeCompare(b.name, "he");
-      else if (sortKey === "days") userSort = days(b) - days(a);
-      else if (sortKey === "priority") userSort = pa - pb;
-      else if (sortKey === "count")
-        userSort = compareShiftCount(a, b, justiceMap);
-      if (userSort) return userSort;
-      return days(b) - days(a);
-    });
+    return [...l].sort(compareSuggestions(sortKey, justiceMap));
   }, [candidates, q, showExempt, rankF, branchF, teamF, sortKey, justiceMap]);
 
   function pick(id: string, role: "shift" | "reserve") {
@@ -390,7 +361,7 @@ export function MobileAssign({
               label="מיון"
               options={SORT_OPTIONS}
               selected={[sortKey]}
-              onToggle={(v) => setSortKey(v as SortKey)}
+              onToggle={(v) => setSortKey(v as SuggestionSortKey)}
             />
             <div className="rounded-lg bg-[#1c1e2c]">
               <ToggleRow label="הצג פטורים" checked={showExempt} onChange={setShowExempt} />

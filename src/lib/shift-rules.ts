@@ -3,12 +3,14 @@ import { getDb } from "./db";
 import { countsTowardWeekendRule, weekendRuleSql } from "./weekend-rule";
 import { exemptionState, exemptionRecentlyExpired } from "./exemption";
 import { toDisplayDate } from "./date-utils";
+import { effectiveAvailability } from "./availability-repo";
+import { effectiveQuarterNotes } from "./quarter-notes";
+import { daysWaited, pairRank, prefersRank, priorityRank } from "./suggestion-sort";
 import type {
   AssignmentWarning,
   WorkerSuggestion,
   Worker,
   ShiftDate,
-  WorkerAvailability,
   RankShiftEligibility,
 } from "./types";
 
@@ -73,13 +75,7 @@ export function getWorkerWarnings(
   }
 
   // Check availability
-  const availability = db
-    .prepare(
-      "SELECT * FROM WorkerAvailability WHERE worker_id = ? AND quarter_id = ? AND date = ?"
-    )
-    .get(workerId, shiftDate.quarter_id, shiftDate.date) as
-    | WorkerAvailability
-    | undefined;
+  const availability = effectiveAvailability(db, workerId, shiftDate.quarter_id, shiftDate.date);
 
   // The note carries the worker's own wording ("חתונה של אחי") when the row
   // came from a parsed constraints file, so the scheduler sees the reason and
@@ -249,13 +245,7 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     }[];
     for (const r of rows) partnerIds.add(r.worker_id);
   }
-  const quarterNotes = new Map(
-    (
-      db
-        .prepare("SELECT worker_id, notes FROM WorkerQuarterNote WHERE quarter_id = ?")
-        .all(shiftDate.quarter_id) as { worker_id: string; notes: string }[]
-    ).map((r) => [r.worker_id, r.notes])
-  );
+  const quarterNotes = effectiveQuarterNotes(db, shiftDate.quarter_id);
 
   const results = workers.map((worker) => {
     const warnings = getWorkerWarnings(worker.worker_id, shiftDateId, role);
@@ -270,13 +260,7 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
       | undefined;
 
     // Availability for this date
-    const avail = db
-      .prepare(
-        "SELECT status, source, note FROM WorkerAvailability WHERE worker_id = ? AND quarter_id = ? AND date = ?"
-      )
-      .get(worker.worker_id, shiftDate.quarter_id, shiftDate.date) as
-      | { status: string; source: string; note: string | null }
-      | undefined;
+    const avail = effectiveAvailability(db, worker.worker_id, shiftDate.quarter_id, shiftDate.date);
 
     // Days since last shift
     const lastShift = db
@@ -326,12 +310,10 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     };
   });
 
-  // Sort: eligible first, then by availability, priority, days since last, not assigned, preference
+  // The assign screens re-sort this list (suggestion-sort.ts); there it only breaks ties.
   results.sort((a, b) => {
     // 0. Recommended pair partner always first, whatever its warnings
-    const aPair = a.pair_partner_of ? 0 : 1;
-    const bPair = b.pair_partner_of ? 0 : 1;
-    if (aPair !== bPair) return aPair - bPair;
+    if (pairRank(a) !== pairRank(b)) return pairRank(a) - pairRank(b);
     // 1. Non-exempt before exempt (effective on this shift's date)
     if (a.exempt_on_date !== b.exempt_on_date) return a.exempt_on_date - b.exempt_on_date;
     // 2. Eligible before ineligible
@@ -341,21 +323,18 @@ export function getSortedWorkers(shiftDateId: string, role: "shift" | "reserve" 
     const bUnavail = b.availability_status === "unavailable" ? 1 : 0;
     if (aUnavail !== bUnavail) return aUnavail - bUnavail;
     // 4. Priority (lower number = higher priority, null last)
-    const aPri = a.eligibility_priority ?? 999;
-    const bPri = b.eligibility_priority ?? 999;
-    if (aPri !== bPri) return aPri - bPri;
+    if (priorityRank(a) !== priorityRank(b)) return priorityRank(a) - priorityRank(b);
     // 5. Not yet holding this role this quarter first
     const aTaken = role === "reserve" ? a.reserve_this_quarter : a.assigned_this_quarter;
     const bTaken = role === "reserve" ? b.reserve_this_quarter : b.assigned_this_quarter;
     if (aTaken !== bTaken) return aTaken ? 1 : -1;
-    // 6. More days since last shift first
-    const aDays = a.days_since_last_shift ?? 9999;
-    const bDays = b.days_since_last_shift ?? 9999;
-    if (aDays !== bDays) return bDays - aDays;
-    // 7. Preference: prefer_work > null > prefer_not_work
-    const prefOrder = (s: string | null) =>
-      s === "prefer_work" ? 0 : s === null ? 1 : 2;
-    return prefOrder(a.availability_status) - prefOrder(b.availability_status);
+    // 6. Prefers to work on this date first
+    if (prefersRank(a) !== prefersRank(b)) return prefersRank(a) - prefersRank(b);
+    // 7. More days since last shift first
+    if (daysWaited(a) !== daysWaited(b)) return daysWaited(b) - daysWaited(a);
+    // 8. No preference before "prefers not to"
+    const prefersNot = (w: WorkerSuggestion) => (w.availability_status === "prefer_not_work" ? 1 : 0);
+    return prefersNot(a) - prefersNot(b);
   });
 
   return results;

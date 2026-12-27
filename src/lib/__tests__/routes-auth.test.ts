@@ -336,6 +336,17 @@ describe("/api/assignments POST", () => {
     assert.equal((await call(assignments.DELETE, get("shift_date_id=N1&role=shift"))).status, 200);
     assert.deepEqual(quartersInHistory(), ["2026-Q1"]);
   });
+  it("draft quarter: an \"unavailable\" from the base quarter needs a forced assignment; the draft's own row overrides it", async () => {
+    db.exec(`INSERT INTO Quarter VALUES ('2026-Q1-New','2026-01-01','2026-03-31','draft',datetime('now'));
+      INSERT INTO ShiftDate VALUES ('N1','2026-Q1-New','2026-01-10','GUARD',0);
+      INSERT INTO WorkerAvailability (availability_id,worker_id,quarter_id,date,status) VALUES ('v1','1','2026-Q1','2026-01-10','unavailable')`);
+    const res = await post({ shift_date_id: "N1", worker_id: "1" });
+    assert.equal(res.status, 422);
+    assert.deepEqual((await res.json()).warnings.map((w: { type: string }) => w.type), ["unavailable"]);
+    assert.equal((await post({ shift_date_id: "N1", worker_id: "1", is_forced: true, force_reason: "x" })).status, 200);
+    db.exec("INSERT INTO WorkerAvailability (availability_id,worker_id,quarter_id,date,status) VALUES ('v2','1','2026-Q1-New','2026-01-10','prefer_work')");
+    assert.equal((await post({ shift_date_id: "N1", worker_id: "1" })).status, 200);
+  });
   it("reassigning replaces the previous worker and their history", async () => {
     await post({ shift_date_id: "SD1", worker_id: "1" });
     await post({ shift_date_id: "SD1", worker_id: "2" });

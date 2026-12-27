@@ -191,13 +191,14 @@ function ManualDateAdder({
   const [status, setStatus] = useState<ConstraintPolarity>("unavailable");
   const [note, setNote] = useState("");
 
+  // The admin may pick the dates in either order.
   const effectiveEnd = end || start;
-  const count = rangeDates(start, effectiveEnd, quarterBounds).length;
+  const [s, e] = effectiveEnd < start ? [effectiveEnd, start] : [start, effectiveEnd];
+  const count = rangeDates(s, e, quarterBounds).length;
   const outOfQuarter = !!start && count === 0;
 
   function add() {
     if (!start || count === 0) return;
-    const [s, e] = effectiveEnd < start ? [effectiveEnd, start] : [start, effectiveEnd];
     onAdd({ start: s, end: e, status, note: note.trim() });
     setStart("");
     setEnd("");
@@ -522,24 +523,23 @@ export function FormResponseImport() {
 
   // Overall summary statistics
   const summary = useMemo(() => {
-    let totalParsedDates = 0;
     let totalFlags = 0;
-    let totalWorkersWithDates = 0;
     let newStandingRequests = 0;
+    // Distinct dates per worker, the way the import sends them: a date that is
+    // both parsed and added by hand, in two overlapping chips, or in two
+    // responses of the same worker counts once.
+    const datesByWorker = new Map<string, Set<string>>();
 
     for (const r of rows) {
       if (!r.included || !r.workerId) continue;
-      let workerDatesCount = 0;
-      for (const m of r.manualRanges) workerDatesCount += rangeDates(m.start, m.end, quarterBounds).length;
+      const dates = datesByWorker.get(r.workerId) ?? new Set<string>();
+      datesByWorker.set(r.workerId, dates);
+      for (const m of r.manualRanges) {
+        for (const d of rangeDates(m.start, m.end, quarterBounds)) dates.add(d);
+      }
 
       const parsed = parsedRowsData.get(r.id);
-      if (!parsed) {
-        if (workerDatesCount > 0) {
-          totalParsedDates += workerDatesCount;
-          totalWorkersWithDates++;
-        }
-        continue;
-      }
+      if (!parsed) continue;
       const w = workers.find((x) => x.worker_id === r.workerId);
       if (newStandingLines(parsed.recurringText, w?.standing_constraints ?? null).length > 0) newStandingRequests++;
 
@@ -548,15 +548,18 @@ export function FormResponseImport() {
           const key = `${bIdx}:${cIdx}`;
           if (r.disabledChips[key]) return;
           const override = r.chipOverrides[key];
-          workerDatesCount += effectiveDates(chip, override, quarterBounds).length;
+          for (const d of effectiveDates(chip, override, quarterBounds)) dates.add(d);
           if (!override) totalFlags += chip.flags.length;
         });
       });
+    }
 
-      if (workerDatesCount > 0) {
-        totalParsedDates += workerDatesCount;
-        totalWorkersWithDates++;
-      }
+    let totalParsedDates = 0;
+    let totalWorkersWithDates = 0;
+    for (const dates of datesByWorker.values()) {
+      if (dates.size === 0) continue;
+      totalParsedDates += dates.size;
+      totalWorkersWithDates++;
     }
 
     return {

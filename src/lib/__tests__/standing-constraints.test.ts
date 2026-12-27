@@ -15,6 +15,22 @@ describe("newStandingLines", () => {
     assert.deepEqual(newStandingLines("בלי  שבתות\nימי שני לימודים", "ימי ראשון\nבלי שבתות"), ["ימי שני לימודים"]);
     assert.deepEqual(newStandingLines(" בלי שבתות ", "בלי שבתות"), []);
   });
+  it("a weekday already restricted counts as existing, whatever the wording", () => {
+    assert.deepEqual(newStandingLines("בלי ימי שני", "ימי שני לימודים"), []);
+    assert.deepEqual(newStandingLines("לא יכול בימי שני", "ימי שני לימודים"), []);
+    assert.deepEqual(newStandingLines("בלי שבתות", "ימי שני לימודים, בלי שבתות"), []);
+  });
+  it("needs every requested weekday covered", () => {
+    assert.deepEqual(newStandingLines("בלי ימי שני ורביעי", "ימי שני לימודים"), ["בלי ימי שני ורביעי"]);
+    assert.deepEqual(newStandingLines("בלי ימי שני ורביעי", "ימי שני לימודים\nימי רביעי עבודה"), []);
+  });
+  it("opposite sense is new: wanting to work a day the worker avoids", () => {
+    assert.deepEqual(newStandingLines("מעדיף לעבוד בימי שני", "ימי שני לימודים"), ["מעדיף לעבוד בימי שני"]);
+    assert.deepEqual(newStandingLines("בלי ימי חמישי", "מעדיף לעבוד בימי חמישי"), ["בלי ימי חמישי"]);
+  });
+  it("a different weekday is new", () => {
+    assert.deepEqual(newStandingLines("בלי ימי שלישי", "ימי שני לימודים"), ["בלי ימי שלישי"]);
+  });
   it("drops blank and repeated lines", () => {
     assert.deepEqual(newStandingLines("א\n\nא\n  \nב", null), ["א", "ב"]);
   });

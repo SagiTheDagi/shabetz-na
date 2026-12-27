@@ -472,7 +472,7 @@ function extractDateMatches(line: string, quarter: QuarterBounds): RawMatch[] {
   return matches;
 }
 
-function detectPolarity(
+export function detectPolarity(
   line: string
 ): { polarity: ConstraintPolarity; available: boolean } | null {
   for (const re of POSITIVE_MARKERS) {
@@ -492,6 +492,11 @@ function detectPolarity(
 
 function extractWeekdays(line: string): number[] {
   if (!RECURRING_CONTEXT.test(line)) return [];
+  return mentionedWeekdays(line);
+}
+
+/** Weekdays named in the line (0 = ראשון), with or without "ימי"/"כל יום". */
+export function mentionedWeekdays(line: string): number[] {
   WEEKDAY_RE.lastIndex = 0;
   const days = new Set<number>();
   let m: RegExpExecArray | null;

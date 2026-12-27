@@ -7,6 +7,7 @@ export interface ParsedShiftDate {
   display_date: string; // DD/MM/YYYY
   day_name: string;
   department?: string; // from the file's "מחלקה" column, used only to filter before upload
+  departmentUndecided?: true; // that column holds a placeholder such as "?"
 }
 
 function parseDateString(raw: string): Date | null {

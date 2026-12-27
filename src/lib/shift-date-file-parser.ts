@@ -96,15 +96,15 @@ export function makeParsedDate(
   return parsed;
 }
 
-export type RawDate = { date: Date; isWeekend: boolean; dayLabel?: string; department?: string };
+type HasDepartment = { department?: string; departmentUndecided?: true };
+
+export type RawDate = { date: Date; isWeekend: boolean; dayLabel?: string } & HasDepartment;
 export type SheetGroup = { sheetName: string; dates: RawDate[] };
 
 /** Index of the department column ("מחלקה") in a header row, or -1. */
 export function findDepartmentColumn(header: string[]): number {
   return header.findIndex((h, i) => i > 0 && h.startsWith("מחלקה"));
 }
-
-type HasDepartment = { department?: string };
 
 /** Distinct department values, in order of first appearance. */
 export function listDepartments(dates: Iterable<HasDepartment>): string[] {
@@ -121,8 +121,25 @@ export function filterByDepartment<T extends HasDepartment>(dates: T[], departme
   return department ? dates.filter((d) => d.department === department) : dates;
 }
 
+/**
+ * Department to preselect: none in the file → "" (all rows); exactly one and no undecided
+ * rows → that one; otherwise null, so the admin must choose and no "?" row is skipped unnoticed.
+ */
+export function defaultDepartment(dates: HasDepartment[]): string | null {
+  const depts = listDepartments(dates);
+  if (depts.length === 0) return "";
+  return depts.length === 1 && !dates.some((d) => d.departmentUndecided) ? depts[0] : null;
+}
+
 function cellText(v: unknown): string {
   return v == null ? "" : String(v).trim();
+}
+
+/** Reads a department cell; a placeholder such as "?" or "-" means "not decided", not a department. */
+function readDepartment(v: unknown): HasDepartment {
+  const text = cellText(v);
+  if (!text) return {};
+  return /[\p{L}\p{N}]/u.test(text) ? { department: text } : { departmentUndecided: true };
 }
 
 export function parseSheetDates(rows: unknown[][]): RawDate[] {
@@ -156,9 +173,7 @@ export function parseSheetDates(rows: unknown[][]): RawDate[] {
     const entry: RawDate = dayInfo
       ? { date, isWeekend: dayInfo.isWeekend, dayLabel: dayInfo.label }
       : { date, isWeekend: isWeekend(date) };
-    const dept = deptCol >= 0 ? cellText(row[deptCol]) : "";
-    if (dept) entry.department = dept;
-    result.push(entry);
+    result.push(deptCol >= 0 ? { ...entry, ...readDepartment(row[deptCol]) } : entry);
   }
 
   return result;
@@ -203,8 +218,8 @@ export function parseCsvFile(content: string, defaultShiftTypeId: string): Parse
     const date = parseCsvDate(parts[0]);
     if (!date) continue;
     const dayInfo = dayCol >= 0 ? classifyDayLabel(parts[dayCol], date) : null;
-    const dept = deptCol >= 0 ? cellText(parts[deptCol]) : "";
-    dates.push(makeParsedDate(date, parts[typeCol] || defaultShiftTypeId, dayInfo, dept));
+    const parsed = makeParsedDate(date, parts[typeCol] || defaultShiftTypeId, dayInfo);
+    dates.push(deptCol >= 0 ? { ...parsed, ...readDepartment(parts[deptCol]) } : parsed);
   }
 
   return dates.sort((a, b) => a.date.localeCompare(b.date));

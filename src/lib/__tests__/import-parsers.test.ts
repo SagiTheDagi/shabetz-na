@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseWorkersXlsx, parseCsvWorkers, excelDateToIso, normalizePhone, autoMapRanks } from "../worker-file-parser";
 import * as XLSX from "xlsx";
-import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates, classifyDayLabel, listDepartments, filterByDepartment } from "../shift-date-file-parser";
+import { parseXlsxSheets, parseCsvFile, parseCsvDate, parseWeekendRange, parseSheetDates, classifyDayLabel, listDepartments, filterByDepartment, defaultDepartment } from "../shift-date-file-parser";
 import { parseFormBuffer, autoMatchWorker, type WorkerOption } from "../form-response-parser";
 
 const fx = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -309,6 +309,68 @@ describe("form responses", () => {
   });
   test("empty workbook -> []", () => {
     assert.deepEqual(parseFormBuffer(buf("workers-empty.xlsx"), false), []);
+  });
+});
+
+describe("placeholder department", () => {
+  test("xlsx: ? is not a department, so only the real one is listed", () => {
+    const r = parseSheetDates([
+      ["תאריך", "יום", "מחלקה"],
+      [46390, "ראשון", "מעוף"],
+      ["21-23/01/2027", 'סופ"ש', "?"],
+      [46393, "רביעי", " - "],
+    ]);
+    assert.equal(r.length, 3);
+    assert.deepEqual(listDepartments(r), ["מעוף"]);
+    assert.equal(filterByDepartment(r, "מעוף").length, 1);
+  });
+  test("csv: ? is not a department", () => {
+    const d = parseCsvFile("תאריך,יום,מחלקה\n07/01/2027,חמישי,מעוף\n10/01/2027,ראשון,?", "DEF");
+    assert.deepEqual(listDepartments(d), ["מעוף"]);
+    assert.deepEqual(d.map((x) => x.department), ["מעוף", undefined]);
+  });
+  // One row per department value, through both parsers.
+  const bothParsers = (values: unknown[]): { department?: string; departmentUndecided?: true }[][] => {
+    const rows = [["תאריך", "יום", "מחלקה"], ...values.map((v, i) => [`${i + 3}/01/2027`, "", v])];
+    const csv = rows.map((r) => r.join(",")).join("\n");
+    return [parseSheetDates(rows), parseCsvFile(csv, "DEF")];
+  };
+  test("any punctuation-only value is a placeholder; its row is kept", () => {
+    for (const r of bothParsers(["?", "???", "-", "–", "...", "_", "/"])) {
+      assert.equal(r.length, 7);
+      assert.deepEqual(listDepartments(r), []);
+      assert.equal(filterByDepartment(r, "").length, 7);
+    }
+  });
+  test("several real departments stay a choice; placeholder rows only show under all rows", () => {
+    for (const r of bothParsers(["מעוף", "אחר", "?"])) {
+      assert.deepEqual(listDepartments(r), ["מעוף", "אחר"]);
+      assert.equal(filterByDepartment(r, "אחר").length, 1);
+      assert.equal(filterByDepartment(r, null).length, 3);
+    }
+  });
+  test("defaultDepartment: preselects a single department only when no row is undecided", () => {
+    const cases: [unknown[], string | null][] = [
+      [["מעוף", "מעוף"], "מעוף"],
+      [["מעוף", "", null], "מעוף"], // blank is not "undecided"
+      [["מעוף", "?"], null],
+      [["-", "מעוף"], null],
+      [["מעוף", "אחר"], null],
+      [["מעוף", "אחר", "?"], null],
+      [["?", "?"], ""],
+      [["?", ""], ""],
+      [["", null], ""],
+    ];
+    for (const [values, expected] of cases) {
+      for (const r of bothParsers(values)) assert.equal(defaultDepartment(r), expected, JSON.stringify(values));
+    }
+    assert.equal(defaultDepartment([]), "");
+    assert.equal(defaultDepartment(parseSheetDates([["תאריך"], ["03/01/2027"]])), ""); // no department column
+  });
+  test("names with punctuation, digits or Latin letters are kept as written", () => {
+    for (const r of bothParsers([5, 0, "א'", "B-2", "מעוף?"])) {
+      assert.deepEqual(listDepartments(r), ["5", "0", "א'", "B-2", "מעוף?"]);
+    }
   });
 });
 

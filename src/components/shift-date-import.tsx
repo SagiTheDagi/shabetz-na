@@ -18,14 +18,15 @@ import {
   makeParsedDate,
   listDepartments,
   filterByDepartment,
+  defaultDepartment,
   type SheetGroup,
 } from "@/lib/shift-date-file-parser";
 import { suggestShiftTypeForSheet } from "@/lib/sheet-shift-type-match";
 
-/** One department → preselect it; none → no filter; several → the admin must choose (null). */
-function defaultDepartment(depts: string[]): string | null {
-  if (depts.length === 0) return "";
-  return depts.length === 1 ? depts[0] : null;
+function chooseDepartmentMessage(depts: string[]): string {
+  return depts.length === 1
+    ? "בקובץ יש שורות שהמחלקה שלהן לא הוחלטה — בחר מחלקה"
+    : `בקובץ ${depts.length} מחלקות — בחר מחלקה`;
 }
 
 export function ShiftDateImport() {
@@ -39,7 +40,7 @@ export function ShiftDateImport() {
   const [sheetGroups, setSheetGroups] = useState<SheetGroup[]>([]);
   const [sheetMappings, setSheetMappings] = useState<Record<string, string>>({});
   const [departments, setDepartments] = useState<string[]>([]);
-  // null = the file has several departments and none is chosen yet; "" = all rows.
+  // null = the admin must choose and hasn't yet (see defaultDepartment); "" = all rows.
   const [department, setDepartment] = useState<string | null>("");
   const [parsedDates, setParsedDates] = useState<ParsedShiftDate[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -76,8 +77,9 @@ export function ShiftDateImport() {
         const suggested: Record<string, string> = {};
         for (const g of groups) suggested[g.sheetName] = suggestShiftTypeForSheet(g.sheetName, shiftTypes);
         const unmatched = groups.filter((g) => !suggested[g.sheetName]).length;
-        const depts = listDepartments(groups.flatMap((g) => g.dates));
-        const defaultDept = defaultDepartment(depts);
+        const allDates = groups.flatMap((g) => g.dates);
+        const depts = listDepartments(allDates);
+        const defaultDept = defaultDepartment(allDates);
         setSheetGroups(groups);
         setSheetMappings(suggested);
         setDepartments(depts);
@@ -86,9 +88,11 @@ export function ShiftDateImport() {
         toast.success(
           defaultDept
             ? `נמצאו ${groups.length} גיליונות עם ${total} תאריכים למחלקה ${defaultDept}`
-            : `נמצאו ${groups.length} גיליונות עם ${total} תאריכים`
+            : defaultDept === null
+              ? `נמצאו ${groups.length} גיליונות`
+              : `נמצאו ${groups.length} גיליונות עם ${total} תאריכים`
         );
-        if (defaultDept === null) toast.info(`בקובץ ${depts.length} מחלקות — בחר מחלקה`);
+        if (defaultDept === null) toast.info(chooseDepartmentMessage(depts));
         if (unmatched > 0) toast.info(`${unmatched} גיליונות לא שויכו אוטומטית — בחר סוג משמרת ידנית`);
       } else {
         const content = await file.text();
@@ -98,7 +102,7 @@ export function ShiftDateImport() {
           return;
         }
         const depts = listDepartments(dates);
-        const defaultDept = defaultDepartment(depts);
+        const defaultDept = defaultDepartment(dates);
         setDepartments(depts);
         setDepartment(defaultDept);
         setParsedDates(dates);
@@ -107,7 +111,7 @@ export function ShiftDateImport() {
             ? `נמצאו ${filterByDepartment(dates, defaultDept).length} תאריכים למחלקה ${defaultDept}`
             : `נמצאו ${dates.length} תאריכים`
         );
-        if (defaultDept === null) toast.info(`בקובץ ${depts.length} מחלקות — בחר מחלקה`);
+        if (defaultDept === null) toast.info(chooseDepartmentMessage(depts));
       }
     });
   }
@@ -290,7 +294,9 @@ export function ShiftDateImport() {
                   {sheetGroups.map((g) => (
                     <TableRow key={g.sheetName}>
                       <TableCell className="font-medium">{g.sheetName}</TableCell>
-                      <TableCell>{filterByDepartment(g.dates, department).length}</TableCell>
+                      <TableCell>
+                        {department === null ? "—" : filterByDepartment(g.dates, department).length}
+                      </TableCell>
                       <TableCell>
                         <Select
                           value={sheetMappings[g.sheetName] ?? ""}
